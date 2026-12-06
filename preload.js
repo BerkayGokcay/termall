@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('api', {
   windowColors: w => ipcRenderer.send('window:colors', w),
   gitBranch: cwd => ipcRenderer.invoke('git:branch', cwd),
   openPath: p => ipcRenderer.invoke('fs:open', p),
+  resolvePath: (input, base) => ipcRenderer.invoke('fs:resolve', input, base),
+  showDir: dir => ipcRenderer.invoke('fs:showDir', dir),
   fsMenu: (path, dir) => ipcRenderer.invoke('fs:menu', { path, dir }),
   on: (channel, fn) => ipcRenderer.on(channel, (_e, ...args) => fn(...args)),
 });

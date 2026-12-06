@@ -4,7 +4,7 @@
 const explorer = (() => {
   const $ex = document.getElementById('explorer');
   const $list = $ex.querySelector('.ex-list');
-  const $title = $ex.querySelector('.ex-title');
+  const $path = $ex.querySelector('.ex-path'); // address bar: shows the folder, accepts a pasted/typed path
   const expanded = new Set(); // full paths of open folders
   let root = null, selected = null, home = '', gen = 0;
 
@@ -90,8 +90,7 @@ const explorer = (() => {
     if (!isOpen() || !root) return;
     aiSessions.follow(root); // keep the AI list on the same folder as the tree, whatever path changed root
     const my = ++gen, rows = [];
-    $title.textContent = root.split(/[\\/]/).filter(Boolean).pop() || root;
-    $title.title = root;
+    showPath();
     await addDir(rows, root, 0);
     if (my === gen) $list.replaceChildren(...rows); // a newer refresh started meanwhile: drop this one
   }
@@ -117,6 +116,30 @@ const explorer = (() => {
   };
   $ex.querySelector('[data-act=up]').onclick = () => { root = parent(root); refresh(); };
   $ex.querySelector('[data-act=refresh]').onclick = () => refresh();
+  $ex.querySelector('[data-act=copy]').onclick = () => { navigator.clipboard.writeText(root); flash($path, 'ex-ok'); };
+  $ex.querySelector('[data-act=reveal]').onclick = async () => { if (!(await api.showDir(root))) flash($path, 'ex-bad'); };
+
+  // Address bar. Enter: show that folder here · Ctrl+Enter: also `cd` the focused terminal · Esc: back.
+  const flash = (el, cls) => { el.classList.add(cls); setTimeout(() => el.classList.remove(cls), 900); };
+  function showPath() {
+    if (document.activeElement === $path) return; // don't overwrite what the user is typing (a cd may land meanwhile)
+    $path.value = root;
+    $path.scrollLeft = $path.scrollWidth; // the end of a long path (the folder name) is what matters
+    $path.title = root + '\nTıkla: yol yaz / yapıştır · Enter: git · Ctrl+Enter: terminal de oraya geçsin';
+  }
+  $path.onfocus = () => $path.select();
+  $path.onblur = () => showPath();
+  $path.onkeydown = async e => {
+    if (e.key === 'Escape') { e.preventDefault(); $path.blur(); return panes.get(focused)?.term.focus(); }
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const dir = await api.resolvePath($path.value, root);
+    if (!dir) return flash($path, 'ex-bad');
+    root = dir;
+    $path.blur();
+    if (e.ctrlKey) cd(dir);
+    refresh();
+  };
   // shortcut: no fs.watch; the tree re-reads on window focus, on cd and via the refresh button.
   addEventListener('focus', () => refresh());
 
@@ -125,6 +148,8 @@ const explorer = (() => {
       home = homeDir;
       $ex.querySelector('[data-act=up]').append(icon('up'));
       $ex.querySelector('[data-act=refresh]').append(icon('refresh'));
+      $ex.querySelector('[data-act=copy]').append(icon('copy'));
+      $ex.querySelector('[data-act=reveal]').append(icon('external'));
       layout.explorer ??= { open: false, width: 260 };
       root = home;
       aiSessions.init();

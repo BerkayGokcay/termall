@@ -110,7 +110,10 @@ Sol kenar çubuğu, odaktaki terminalin klasörünü gösterir ve terminalde `cd
 - Dosyaya çift tıkla: varsayılan uygulamayla açılır
 - Sağ tık: burada terminal aç (sağa böl), `cd`, yolu terminale yapıştır, Windows Gezgini'nde göster, yolu kopyala
 - Bir öğeyi terminale sürükle: yolu tırnak içinde yapıştırır
-- `↑` üst klasör, `⟳` yenile; kenarı sürükleyerek genişliği ayarla
+- **Adres çubuğu:** yola tıkla, gitmek istediğin yolu yaz ya da yapıştır, Enter. `Ctrl+Enter`: terminal de oraya
+  geçer (`cd`). Tırnaklı yollar, dosya yolları (klasörüne gider), `~`, `%USERPROFILE%` / `$HOME` ve göreli yollar olur.
+- `↑` üst klasör · kopyala: yolu panoya al · ↗: klasörü sistemin dosya gezgininde aç · `⟳` yenile
+- Kenarı sürükleyerek genişliği ayarla
 
 ## Görünüm
 

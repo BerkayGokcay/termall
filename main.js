@@ -257,6 +257,23 @@ ipcMain.handle('fs:list', async (_e, dir) => {
   }
 });
 ipcMain.handle('fs:open', (_e, p) => shell.openPath(p));
+// Explorer address bar: typed/pasted text -> folder to show (a file -> its folder), or null if it doesn't exist.
+// Accepts quotes, file:// URLs, ~, %VAR% and $VAR, and paths relative to the folder being shown.
+ipcMain.handle('fs:resolve', async (_e, input, base) => {
+  let p = String(input ?? '').trim().replace(/^(["'])(.*)\1$/, '$2');
+  if (!p) return null;
+  if (/^file:\/\//i.test(p)) try { p = require('url').fileURLToPath(p); } catch { return null; }
+  p = p.replace(/^~(?=$|[\\/])/, os.homedir())
+    .replace(/%([^%\s]+)%/g, (m, v) => process.env[v] ?? m)
+    .replace(/\$\{(\w+)\}|\$(\w+)/g, (m, a, b) => process.env[a || b] ?? m);
+  p = path.resolve(base || os.homedir(), p);
+  try { return (await fs.promises.stat(p)).isDirectory() ? p : path.dirname(p); } catch { return null; }
+});
+// "Show in the system file manager" for a folder. Folders only: openPath on a file would run it (.bat/.js...).
+ipcMain.handle('fs:showDir', async (_e, dir) => {
+  try { if (!(await fs.promises.stat(dir)).isDirectory()) return false; } catch { return false; }
+  return (await shell.openPath(dir)) === '';
+});
 // Links clicked in terminal output: only web URLs, never file:/ms-*: handlers a malicious output could aim at.
 ipcMain.handle('open:url', (_e, url) => /^https?:\/\//i.test(url) && shell.openExternal(url));
 
