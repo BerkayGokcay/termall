@@ -249,23 +249,23 @@ body { display: flex; flex-direction: column; } /* KEEP */
 .split.col { flex-direction: column; } /* KEEP */
 
 /* Pane dividers: act as calm gaps at rest, reveal an accent handle on hover */
-.divider, #ex-resize {
+.divider, #ex-resize, #dk-resize {
   position: relative;
   flex: none;
   background: transparent;
 }
-.divider::after, #ex-resize::after {
+.divider::after, #ex-resize::after, #dk-resize::after {
   content: '';
   position: absolute;
   border-radius: 999px;
   background: transparent;
   transition: background-color 150ms ease;
 }
-.row > .divider, #ex-resize {
+.row > .divider, #ex-resize, #dk-resize {
   width: var(--gap);
   cursor: col-resize;
 }
-.row > .divider::after, #ex-resize::after {
+.row > .divider::after, #ex-resize::after, #dk-resize::after {
   top: 20%;
   bottom: 20%;
   left: 50%;
@@ -283,10 +283,10 @@ body { display: flex; flex-direction: column; } /* KEEP */
   height: 2px;
   transform: translateY(-50%);
 }
-.divider:hover::after, #ex-resize:hover::after {
+.divider:hover::after, #ex-resize:hover::after, #dk-resize:hover::after {
   background: var(--border-hover);
 }
-.divider:active::after, #ex-resize:active::after {
+.divider:active::after, #ex-resize:active::after, #dk-resize:active::after {
   background: var(--accent);
 }
 
@@ -663,3 +663,11 @@ body { display: flex; flex-direction: column; } /* KEEP */
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes modal-in { from { opacity: 0; transform: scale(0.985); } }
 .pane.peek { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+
+/* Ctrl+Shift+↑/↓: the command line we jumped to lights up briefly. */
+.cmd-flash { background: color-mix(in srgb, var(--accent) 28%, transparent); animation: cmd-flash 900ms ease-out forwards; pointer-events: none; }
+@keyframes cmd-flash { to { background: transparent; } }
+
+/* Docker panel docked on the right (dockerpanel.js fills it); width set inline, drag #dk-resize. KEEP flex/min-*. */
+#docker-dock { flex: none; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg-sidebar); border: 1px solid var(--border); border-radius: var(--radius-pane); box-sizing: border-box; }
+#docker-dock[hidden], #dk-resize[hidden] { display: none; }

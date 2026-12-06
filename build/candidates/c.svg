@@ -1,0 +1,179 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Bold diagonal prism gradient: orange/pink -> violet -> electric blue -->
+    <linearGradient id="prismBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff7a3d"/>
+      <stop offset="32%" stop-color="#f43f5e"/>
+      <stop offset="66%" stop-color="#7c3aed"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+
+    <!-- Extra prism light accents -->
+    <radialGradient id="prismWarm" cx="0.14" cy="0.14" r="0.56">
+      <stop offset="0%" stop-color="#fde047" stop-opacity="0.40"/>
+      <stop offset="55%" stop-color="#fb7185" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#f43f5e" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="prismCool" cx="0.88" cy="0.88" r="0.58">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.60"/>
+      <stop offset="55%" stop-color="#3b82f6" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#2563eb" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Smoked obsidian-glass layered pane fills -->
+    <linearGradient id="pane1Fill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1b162e"/>
+      <stop offset="100%" stop-color="#0b0917"/>
+    </linearGradient>
+    <linearGradient id="pane2Fill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#261e42"/>
+      <stop offset="100%" stop-color="#110d22"/>
+    </linearGradient>
+    <linearGradient id="pane3Fill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#181632"/>
+      <stop offset="100%" stop-color="#0b0b1b"/>
+    </linearGradient>
+    <linearGradient id="pane4Fill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#20254a"/>
+      <stop offset="100%" stop-color="#0d1126"/>
+    </linearGradient>
+
+    <!-- Subtle smoked-glass top highlight inside each pane -->
+    <linearGradient id="paneGloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Crisp prism edge highlights on panes -->
+    <linearGradient id="paneEdgeWarm" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fef08a" stop-opacity="0.95"/>
+      <stop offset="50%" stop-color="#fb7185" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.20"/>
+    </linearGradient>
+    <linearGradient id="paneEdgeMid" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fbcfe8" stop-opacity="0.95"/>
+      <stop offset="50%" stop-color="#c084fc" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.24"/>
+    </linearGradient>
+    <linearGradient id="paneEdgeCool" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#bae6fd" stop-opacity="0.95"/>
+      <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.24"/>
+    </linearGradient>
+
+    <!-- Prompt & cursor accent gradients -->
+    <linearGradient id="prismPrompt" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#fde68a"/>
+    </linearGradient>
+    <linearGradient id="prismUnderscore" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="55%" stop-color="#fb7185"/>
+      <stop offset="100%" stop-color="#f43f5e"/>
+    </linearGradient>
+    <linearGradient id="prismStemCursor" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#a5f3fc"/>
+      <stop offset="40%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+    <linearGradient id="cursorSheen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.62"/>
+      <stop offset="52%" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Diagonal light sweep / sheen across the prism tile -->
+    <linearGradient id="lightSweep" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="36%" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="48%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="54%" stop-color="#ffffff" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Tile inner bevel -->
+    <linearGradient id="tileRim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.62"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#93c5fd" stop-opacity="0.48"/>
+    </linearGradient>
+
+    <!-- Layered depth shadows for overlapping panes -->
+    <filter id="shadowDeep" x="-25%" y="-25%" width="150%" height="160%">
+      <feDropShadow dx="0" dy="16" stdDeviation="14" flood-color="#120726" flood-opacity="0.58"/>
+    </filter>
+    <filter id="shadowMid" x="-25%" y="-25%" width="150%" height="160%">
+      <feDropShadow dx="0" dy="12" stdDeviation="10" flood-color="#090414" flood-opacity="0.64"/>
+    </filter>
+    <filter id="shadowTight" x="-25%" y="-25%" width="150%" height="160%">
+      <feDropShadow dx="0" dy="10" stdDeviation="8" flood-color="#05030d" flood-opacity="0.70"/>
+    </filter>
+    <filter id="cyanGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="7" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <clipPath id="tileClip">
+      <rect x="20" y="20" width="472" height="472" rx="112"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#tileClip)">
+    <!-- Bold diagonal prism gradient tile -->
+    <rect x="20" y="20" width="472" height="472" fill="url(#prismBg)"/>
+    <rect x="20" y="20" width="472" height="472" fill="url(#prismWarm)"/>
+    <rect x="20" y="20" width="472" height="472" fill="url(#prismCool)"/>
+
+    <!-- Subtle faceted prism diagonal planes in the background -->
+    <polygon points="20,20 326,20 20,346" fill="#ffffff" opacity="0.07"/>
+    <polygon points="492,492 194,492 492,174" fill="#0f172a" opacity="0.15"/>
+
+    <!-- PANE 3 (back layer of stem, balanced left of center): upper stem pane -->
+    <g filter="url(#shadowDeep)">
+      <rect x="176" y="198" width="142" height="148" rx="26" fill="url(#pane3Fill)" stroke="url(#paneEdgeCool)" stroke-width="3.5"/>
+      <rect x="179" y="201" width="136" height="46" rx="22" fill="url(#paneGloss)"/>
+      <rect x="202" y="246" width="74" height="10" rx="5" fill="#94a3b8" opacity="0.42"/>
+      <rect x="202" y="268" width="52" height="10" rx="5" fill="#94a3b8" opacity="0.26"/>
+    </g>
+
+    <!-- PANE 4 (front layer of stem, balanced right of center, overlapping Pane 3) -->
+    <g filter="url(#shadowMid)">
+      <rect x="192" y="286" width="142" height="144" rx="26" fill="url(#pane4Fill)" stroke="url(#paneEdgeCool)" stroke-width="4.2"/>
+      <rect x="195" y="289" width="136" height="46" rx="22" fill="url(#paneGloss)"/>
+      <!-- Luminous glossy cyan block cursor -->
+      <rect x="232" y="322" width="62" height="72" rx="14" fill="url(#prismStemCursor)" filter="url(#cyanGlow)"/>
+      <path d="M 232 336 A 14 14 0 0 1 246 322 H 280 A 14 14 0 0 1 294 336 V 354 L 232 374 Z" fill="url(#cursorSheen)"/>
+      <rect x="233.5" y="323.5" width="59" height="69" rx="12.5" fill="none" stroke="#e0f9ff" stroke-width="2.5" opacity="0.88"/>
+    </g>
+
+    <!-- PANE 1 (left crossbar pane): overlaps top of stem -->
+    <g filter="url(#shadowMid)">
+      <rect x="74" y="88" width="224" height="128" rx="28" fill="url(#pane1Fill)" stroke="url(#paneEdgeWarm)" stroke-width="4.2"/>
+      <rect x="77" y="91" width="218" height="44" rx="24" fill="url(#paneGloss)"/>
+      <!-- Crisp bright ">" prompt -->
+      <path d="M 118 125 L 158 152 L 118 179" fill="none" stroke="url(#prismPrompt)" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/>
+      <!-- Warm glowing underscore "_" -->
+      <rect x="184" y="166" width="68" height="16" rx="8" fill="url(#prismUnderscore)"/>
+    </g>
+
+    <!-- PANE 2 (right crossbar pane, highest Z-layer overlapping Pane 1) -->
+    <g filter="url(#shadowTight)">
+      <rect x="266" y="100" width="172" height="122" rx="28" fill="url(#pane2Fill)" stroke="url(#paneEdgeMid)" stroke-width="4.5"/>
+      <rect x="269" y="103" width="166" height="42" rx="24" fill="url(#paneGloss)"/>
+      <!-- Minimal terminal bars + bright accent pill -->
+      <rect x="296" y="136" width="110" height="15" rx="7.5" fill="#f1f5f9" opacity="0.92"/>
+      <rect x="296" y="166" width="68" height="15" rx="7.5" fill="#c084fc" opacity="0.80"/>
+      <rect x="376" y="166" width="30" height="15" rx="7.5" fill="#fb7185"/>
+    </g>
+
+    <!-- Diagonal light sweep / sheen across the entire tile and overlapping panes -->
+    <polygon points="150,20 344,20 144,492 -50,492" fill="url(#lightSweep)"/>
+    <polygon points="356,20 416,20 216,492 156,492" fill="#ffffff" opacity="0.09"/>
+  </g>
+
+  <!-- Crisp outer prism tile bevel -->
+  <rect x="23" y="23" width="466" height="466" rx="109" fill="none" stroke="url(#tileRim)" stroke-width="5.5"/>
+</svg>

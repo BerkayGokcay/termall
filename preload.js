@@ -7,7 +7,6 @@ contextBridge.exposeInMainWorld('api', {
   write: (id, data) => ipcRenderer.send('pty:write', id, data),
   resize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
   kill: id => ipcRenderer.send('pty:kill', id),
-  menu: () => ipcRenderer.send('menu'),
   aiSession: (cli, cwd, since) => ipcRenderer.invoke('ai:session', cli, cwd, since),
   aiList: cwd => ipcRenderer.invoke('ai:list', cwd),
   aiResume: (cli, id) => ipcRenderer.invoke('ai:resume', cli, id),
@@ -22,6 +21,9 @@ contextBridge.exposeInMainWorld('api', {
   openPath: p => ipcRenderer.invoke('fs:open', p),
   resolvePath: (input, base) => ipcRenderer.invoke('fs:resolve', input, base),
   showDir: dir => ipcRenderer.invoke('fs:showDir', dir),
-  fsMenu: (path, dir) => ipcRenderer.invoke('fs:menu', { path, dir }),
+  docker: (fn, ...args) => ipcRenderer.invoke('docker', fn, ...args),
+  reveal: p => ipcRenderer.invoke('fs:reveal', p),
+  autostart: on => ipcRenderer.invoke('app:autostart', on), // no arg: read
+  devtools: () => ipcRenderer.send('app:devtools'),
   on: (channel, fn) => ipcRenderer.on(channel, (_e, ...args) => fn(...args)),
 });

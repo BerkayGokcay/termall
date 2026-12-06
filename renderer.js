@@ -76,13 +76,13 @@ function getPane(node) {
   };
 
   const term = new Terminal({
-    ...settings.termOptions(), scrollback: 10000, // theme, font, size, cursor: the Görünüm panel (settings.js)
+    ...settings.termOptions(), // theme, font, size, cursor, scrollback: the Görünüm panel (settings.js)
     allowProposedApi: true, // search match highlighting + "3/17" counter (addons.js)
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   addons.attach(term, el, () => panes.get(id)?.node.cwd);
-  p = { el, body, title, branch, bar, cmd, ai, term, fit, node, alive: false, started: false };
+  p = { el, body, title, branch, bar, cmd, ai, term, fit, node, alive: false, started: false, marks: [] };
   body._pane = p;
   panes.set(id, p);
   ro.observe(body);
@@ -103,10 +103,15 @@ function getPane(node) {
     if (data.startsWith('4;')) { const [, st, v] = data.split(';'); setProgress(p, +st || 0, +v || 0); return true; }
     if (!data.startsWith('9;')) { notify(p, data); return true; }
     p.node.cwd = data.slice(2).replace(/^"|"$/g, '');
+    if (!p.cmdOsc) markPrompt(p); // shells that never report commands (cmd, Git Bash): mark the prompt instead
     api.gitBranch(p.node.cwd).then(b => { if (b !== p.node.branch) { p.node.branch = b || undefined; setTitle(p); } });
     // A prompt means the previous command ended — unless it's the first prompt of a restored AI pane.
     if (p.resume) { api.write(id, p.resume + '\r'); p.resume = null; }
     else if (p.node.ai?.running) { p.node.ai.running = false; notify(p, `${p.node.ai.cli} kapandı`); }
+    else if (p.cmdStart && Date.now() - p.cmdStart > LONG_CMD_MS) { // long command done while you looked elsewhere
+      notify(p, `Bitti (${Math.round((Date.now() - p.cmdStart) / 1000)} sn): ${p.node.lastCmd}`);
+    }
+    p.cmdStart = 0;
     setTitle(p);
     if (focused === id) explorer.follow(p.node.cwd);
     renderTabs();
@@ -118,6 +123,9 @@ function getPane(node) {
     const line = new TextDecoder().decode(Uint8Array.from(atob(data), c => c.charCodeAt(0))).trim();
     const cli = aiCli(line), prev = p.node.ai;
     p.node.lastCmd = line;
+    p.cmdOsc = true;
+    p.cmdStart = Date.now();
+    markPrompt(p); // Enter was just pressed: the cursor is on the prompt + command line
     if (cli) {
       // `claude --resume <id>` etc. keeps the known id until polling finds a newer one.
       const keep = prev?.cli === cli && prev.id && line.includes(prev.id);
@@ -150,7 +158,10 @@ async function start(p) {
     p.term.write(`\r\n\x1b[31m${r.error}\x1b[0m\r\n\x1b[90m[yeniden denemek için Enter]\x1b[0m\r\n`);
     return;
   }
-  if (r.fresh) p.resume = resume; // reattached after a renderer crash: the CLI is still running
+  // Typed at the first prompt: AI resume, or the command a tab was opened for (Docker logs/shell). Not when
+  // reattached after a renderer crash: the program is still running.
+  if (r.fresh) p.resume = resume || p.initCmd || null;
+  p.initCmd = null;
   if (!p.started && r.buf) {
     p.replaying = true;
     // A fresh conpty clears the screen when the shell starts: push the replayed output into scrollback first,
@@ -178,6 +189,34 @@ setInterval(async () => {
   }
 }, 4000);
 
+// Every prompt gets an xterm marker (it follows the line as output scrolls, and is dropped when the line leaves
+// the scrollback), so Ctrl+Shift+↑/↓ can jump between commands in long output.
+function markPrompt(p) {
+  const buf = p.term.buffer.active;
+  if (p.marks.at(-1)?.line === buf.baseY + buf.cursorY) return; // already marked (prompt, then its command)
+  const m = p.term.registerMarker(0);
+  if (!m) return;
+  p.marks.push(m);
+  m.onDispose(() => { const i = p.marks.indexOf(m); if (i >= 0) p.marks.splice(i, 1); });
+}
+function jumpPrompt(d, id = focused) {
+  const p = panes.get(id);
+  if (!p?.term.element) return;
+  const buf = p.term.buffer.active, top = buf.viewportY;
+  const lines = p.marks.map(m => m.line).filter(l => l >= 0);
+  const target = d < 0 ? lines.filter(l => l < top).pop() : lines.find(l => l > top);
+  if (target === undefined) return d > 0 && p.term.scrollToBottom();
+  p.term.scrollToLine(target);
+  // Briefly highlight the line we landed on.
+  p.flash?.();                                  // quick repeated jumps: only the latest line is lit
+  const m = p.term.registerMarker(target - (buf.baseY + buf.cursorY));
+  const deco = m && p.term.registerDecoration({ marker: m, width: p.term.cols });
+  deco?.onRender(el => el.classList.add('cmd-flash'));
+  const off = () => { clearTimeout(t); deco?.dispose(); m?.dispose(); if (p.flash === off) p.flash = null; };
+  const t = setTimeout(off, 900);
+  p.flash = off;
+}
+
 function destroy(id) {
   const p = panes.get(id);
   if (p) { ro.unobserve(p.body); p.term.dispose(); p.el.remove(); panes.delete(id); } // remove: may sit in #park
@@ -185,6 +224,7 @@ function destroy(id) {
 }
 
 // Something in pane p wants the user's eye: mark pane + tab; desktop notification if the window is in the back.
+const LONG_CMD_MS = 15_000;
 function notify(p, body) {
   const id = p.node.pane;
   if (id === focused && document.hasFocus()) return; // already looking at it
@@ -594,6 +634,25 @@ function tabSection(g, tabs) {
 let tabsFrame = 0;
 // Skipped while a tab row is dragged (re-rendering would remove it); dragend catches up.
 const renderTabsSoon = () => { tabsFrame ||= requestAnimationFrame(() => { tabsFrame = 0; if (!dragTab) renderTabs(); }); };
+// ≡ menu (in-app, themed). Autostart state lives in main (OS login items / XDG autostart).
+async function appMenu(anchor) {
+  const autostart = await api.autostart();
+  ui.menu([
+    ...Object.entries(shells).map(([id, label]) => ({ label: 'Yeni sekme: ' + label, click: () => cmds.newTab(id) })),
+    'sep',
+    { label: 'Sağa böl', hint: 'Ctrl+Shift+D', click: () => cmds.split('row') },
+    { label: 'Aşağı böl', hint: 'Ctrl+Shift+E', click: () => cmds.split('col') },
+    { label: 'Paneli kapat', hint: 'Ctrl+Shift+W', click: () => cmds.close() },
+    'sep',
+    { label: 'Görünüm…', hint: 'Ctrl+,', click: () => settings.open() },
+    { label: 'Docker…', hint: 'Ctrl+Shift+K', click: () => dockerPanel.open() },
+    { label: 'Komut paleti…', hint: 'Ctrl+Shift+P', click: () => palette.open() },
+    'sep',
+    { label: navigator.userAgent.includes('Windows') ? 'Windows açılışında başlat' : 'Oturum açılışında başlat', checked: autostart, click: () => api.autostart(!autostart) },
+    { label: 'Geliştirici araçları', click: () => api.devtools() },
+  ], anchor);
+}
+
 function renderTabs() {
   if (document.activeElement?.isContentEditable) return; // don't clobber a rename in progress
   for (const p of panes.values()) p.el.classList.remove('peek'); // its row is replaced: no mouseleave will come
@@ -606,7 +665,7 @@ function renderTabs() {
   };
   document.getElementById('tb-title').textContent = tabTitle(curTab());
   const n = waiting().length;
-  document.title = n ? `(${n}) BTerm` : 'BTerm'; // taskbar shows how many panes wait for you
+  document.title = n ? `(${n}) TermAll` : 'TermAll'; // taskbar shows how many panes wait for you
   const wait = btn('bell', 'Sıradaki bekleyen panele git (Ctrl+Shift+U)', () => cmds.nextAttention(), 'wait');
   wait.append(`${n} bekliyor`);
   wait.hidden = !n;
@@ -614,8 +673,9 @@ function renderTabs() {
     wait,
     tabDropTarget(btn('plus', 'Yeni sekme (Ctrl+Shift+T) — paneli buraya bırak: kendi sekmesine taşı', () => cmds.newTab()), -1),
     btn('sidebar', 'Dosya gezgini (Ctrl+Shift+B)', () => explorer.toggle(), layout.explorer?.open ? 'active' : ''),
+    btn('docker', 'Docker: konteynerler ve imajlar (Ctrl+Shift+K)', () => dockerPanel.toggle()),
     btn('brush', 'Görünüm: tema, yazı tipi, punto (Ctrl+,)', () => settings.toggle()),
-    btn('menu', 'Menü', () => api.menu()),
+    btn('menu', 'Menü', e => appMenu(e.currentTarget)),
   );
   const addGroup = document.createElement('div');
   addGroup.className = 'tg-add';
@@ -646,14 +706,20 @@ function afterClose() {
 const closed = [];
 const remember = entry => { closed.push(entry); if (closed.length > 10) closed.shift(); };
 const runningAis = root => tree.ids(root).map(id => tree.find(root, id).ai).filter(a => a?.running).map(a => a.cli);
-function confirmClose(root) {
+async function confirmClose(root) {
   const ais = runningAis(root);
-  return !ais.length || confirm(`${ais.join(', ')} çalışıyor. Kapatılsın mı?\n\n(Ctrl+Shift+Z ile kaldığı yerden geri açabilirsin.)`);
+  return !ais.length || ui.confirm({
+    title: `${ais.join(', ')} çalışıyor`,
+    message: 'Kapatılsın mı?\nCtrl+Shift+Z ile kaldığı yerden geri açabilirsin.',
+    ok: 'Kapat', danger: true,
+  });
 }
 
-function closeTab(i, ask = true) {
+async function closeTab(i, ask = true) {
   const t = layout.tabs[i];
-  if (ask && !confirmClose(t.root)) return;
+  if (ask && !(await confirmClose(t.root))) return;
+  i = layout.tabs.indexOf(t); // the dialog is async: positions may have changed meanwhile
+  if (i < 0) return;
   remember({ tab: t });
   tree.ids(t.root).forEach(destroy);
   layout.tabs.splice(i, 1);
@@ -661,13 +727,15 @@ function closeTab(i, ask = true) {
   afterClose();
 }
 
-function closePane(id, ask = true) {
-  const i = layout.tabs.findIndex(t => tree.find(t.root, id));
+async function closePane(id, ask = true) {
+  let i = layout.tabs.findIndex(t => tree.find(t.root, id));
+  if (i < 0) return;
+  const node = tree.find(layout.tabs[i].root, id);
+  if (ask && !(await confirmClose(node))) return;
+  i = layout.tabs.findIndex(t => tree.find(t.root, id)); // re-read after the (async) dialog
   if (i < 0) return;
   const root = tree.remove(layout.tabs[i].root, id);
-  if (!root) return closeTab(i, ask);
-  const node = tree.find(layout.tabs[i].root, id);
-  if (ask && !confirmClose(node)) return;
+  if (!root) return closeTab(i, false); // last pane of the tab: already asked
   remember({ pane: node });
   destroy(id);
   layout.tabs[i].root = root;
@@ -694,6 +762,15 @@ const cmds = {
     layout.active = layout.tabs.length - 1;
     render();
   },
+  // New tab named `title` that runs `cmd` at its first prompt (Docker panel: logs / shell of a container).
+  commandTab: (cmd, title) => {
+    const n = { ...mkPane(defaultShell), name: title };
+    layout.tabs.push({ root: n, group: curTab()?.group });
+    layout.active = layout.tabs.length - 1;
+    getPane(n).initCmd = cmd;
+    render();
+  },
+  docker: () => dockerPanel.toggle(),
   split: (dir, cwd) => {
     const tab = curTab();
     const src = tree.find(tab.root, focused) || tree.first(tab.root);
@@ -749,6 +826,9 @@ const keys = {
   'Ctrl+Shift+KeyZ': () => cmds.reopen(),
   'Ctrl+Shift+KeyU': () => cmds.nextAttention(),
   'Ctrl+Shift+KeyP': () => palette.open(),
+  'Ctrl+Shift+KeyK': () => dockerPanel.toggle(),
+  'Ctrl+Shift+ArrowUp': () => jumpPrompt(-1),
+  'Ctrl+Shift+ArrowDown': () => jumpPrompt(1),
   'Ctrl+Shift+KeyF': () => { const p = panes.get(focused); if (p) addons.openSearch(p.term, p.el); },
   'Ctrl+Tab': cmds.next,
   'Ctrl+Shift+Tab': cmds.prev,
@@ -778,6 +858,9 @@ const commandList = [
   { label: 'Yazı boyutunu sıfırla', key: 'Ctrl+0', run: () => zoom(0) },
   { label: 'Yeni kategori', run: () => document.querySelector('.tg-add')?.click() },
   { label: 'Görünüm: tema, yazı tipi, punto, renkler', key: 'Ctrl+,', run: () => settings.open() },
+  { label: 'Docker: konteynerler ve imajlar', key: 'Ctrl+Shift+K', run: () => dockerPanel.open() },
+  { label: 'Önceki komuta atla', key: 'Ctrl+Shift+↑', run: () => jumpPrompt(-1) },
+  { label: 'Sonraki komuta atla', key: 'Ctrl+Shift+↓', run: () => jumpPrompt(1) },
 ];
 
 function onKey(e) {
@@ -829,6 +912,29 @@ api.on('cmd', (name, arg) => cmds[name]?.(arg));
   layout.groups ||= [];
   if (layout.fontSize && !layout.settings) layout.settings = { fontSize: layout.fontSize }; // size chosen before 0.3
   delete layout.fontSize;
+  // Docker panel: every call goes through main (dockerapi.js validates refs); nothing runs while it is closed.
+  const dk = fn => (...a) => api.docker(fn, ...a);
+  // Docked mode lives in #docker-dock on the right, like the explorer on the left: width + open state persisted.
+  layout.dockerDock ??= { open: false, width: 400 };
+  const $dock = document.getElementById('docker-dock'), $dkResize = document.getElementById('dk-resize');
+  const dockSize = () => { $dock.style.width = layout.dockerDock.width + 'px'; $dkResize.hidden = $dock.hidden; };
+  $dkResize.onmousedown = e => {
+    e.preventDefault();
+    const right = $dock.getBoundingClientRect().right;
+    const move = ev => { layout.dockerDock.width = Math.round(Math.min(900, Math.max(260, right - ev.clientX))); dockSize(); };
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); persist(); };
+    addEventListener('mousemove', move);
+    addEventListener('mouseup', up);
+  };
+  dockerPanel.init({
+    api: Object.fromEntries(['status', 'containers', 'images', 'stats', 'containerAction', 'removeImage', 'terminalCommand'].map(f => [f, dk(f)])),
+    // Modal: get out of the way of the new tab; docked: stay open next to it.
+    openTerminal: (cmd, title) => { if (dockerPanel.mode?.() !== 'dock') dockerPanel.close(); cmds.commandTab(cmd, title); },
+    dockHost: $dock,
+    onDockChange: open => { layout.dockerDock.open = open; dockSize(); persist(); }, // terminals refit via ResizeObserver
+  });
+  dockSize();
+  if (layout.dockerDock.open && dockerPanel.mode?.() === 'dock') dockerPanel.open(); // was docked when the app closed
   settings.init({
     get: () => layout.settings || {},
     save: v => { layout.settings = v; persist(); },

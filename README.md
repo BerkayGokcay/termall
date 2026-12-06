@@ -1,6 +1,6 @@
-<p align="center"><img src="build/logo.png" alt="BTerm" width="420"></p>
+<p align="center"><picture><source media="(prefers-color-scheme: light)" srcset="build/logo-light.png"><img src="build/logo.png" alt="TermAll" width="420"></picture></p>
 
-# BTerm
+# TermAll
 
 Windows ve Linux için hafif terminal çoklayıcı (Electron + xterm.js + node-pty). Kategorili sekmeler, bölünmüş
 paneller, çökme/yeniden başlatma sonrası oturum geri yükleme ve AI CLI (Claude Code, Gemini CLI, Codex,
@@ -8,14 +8,14 @@ Antigravity) oturum takibi.
 
 ## Kurulum
 
-[Releases](https://github.com/BerkayGokcay/bterm/releases) sayfasından indir:
+[Releases](https://github.com/BerkayGokcay/termall/releases) sayfasından indir:
 
 | Sistem | Dosya | |
 | --- | --- | --- |
-| Windows | `BTerm Setup x.y.z.exe` | Çift tıkla; kurulur, masaüstü ve Başlat menüsü kısayolu oluşur |
-| Windows (kurulumsuz) | `BTerm x.y.z.exe` | Taşınabilir; doğrudan çalışır |
-| Linux | `BTerm-x.y.z.AppImage` | `chmod +x BTerm-*.AppImage && ./BTerm-*.AppImage` |
-| Debian / Ubuntu | `bterm_x.y.z_amd64.deb` | `sudo apt install ./bterm_*.deb` |
+| Windows | `TermAll Setup x.y.z.exe` | Çift tıkla; kurulur, masaüstü ve Başlat menüsü kısayolu oluşur |
+| Windows (kurulumsuz) | `TermAll x.y.z.exe` | Taşınabilir; doğrudan çalışır |
+| Linux | `TermAll-x.y.z.AppImage` | `chmod +x TermAll-*.AppImage && ./TermAll-*.AppImage` |
+| Debian / Ubuntu | `termall_x.y.z_amd64.deb` | `sudo apt install ./termall_*.deb` |
 
 Windows imzasız olduğu için ilk açılışta SmartScreen "Yine de çalıştır" diyebilir.
 
@@ -51,10 +51,12 @@ paketlerini derleyip Release'e ekler.
 | `Ctrl+Shift+Enter` / ⤢ düğmesi | Terminali tüm pencereyi kaplayan tam ekran görünümde aç; dışına tıkla ya da tekrar bas: kapat |
 | `Ctrl+Shift+M` / panel başlığına çift tık | Paneli sekme içinde büyüt / geri al |
 | `Ctrl+,` / ◐ düğmesi | Görünüm: tema, yazı tipi, punto, satır aralığı, yazı ve vurgu rengi, imleç |
+| `Ctrl+Shift+K` / balina düğmesi | Docker paneli: konteynerler ve imajlar |
 | `Ctrl` + `+` / `-` / `0`, `Ctrl+tekerlek` | Yazı boyutu büyüt / küçült / sıfırla |
 | `Ctrl+tık` bağlantıya | Tarayıcıda aç |
 | `Ctrl+tık` `dosya.js:42` gibi yola | VS Code'da o satırda aç (yoksa Gezgin'de göster) |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Sekmeler arasında geçiş yap |
+| `Ctrl+Shift+↑` / `Ctrl+Shift+↓` | Uzun çıktıda önceki / sonraki komuta atla (satır kısaca vurgulanır) |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Kopyala / Yapıştır |
 | Sağ tık | Seçili metin varsa kopyala, yoksa yapıştır |
 | Sekmeye / terminal adına çift tık | Sekmeyi / terminali yeniden adlandır (boş bırak: klasör adına dön) |
@@ -115,11 +117,32 @@ Sol kenar çubuğu, odaktaki terminalin klasörünü gösterir ve terminalde `cd
 - `↑` üst klasör · kopyala: yolu panoya al · ↗: klasörü sistemin dosya gezgininde aç · `⟳` yenile
 - Kenarı sürükleyerek genişliği ayarla
 
+## Docker
+
+`Ctrl+Shift+K` ya da başlık çubuğundaki balina düğmesi. Panel **sağ kenara yerleşir** (dosya gezgini gibi; genişliği
+sürükleyerek ayarlanır, terminaller kullanılmaya devam eder) ya da başlığındaki düğmeyle **pencere** olarak açılır.
+
+- **Konteynerler:** compose projesine göre gruplu; durum, port, **CPU, bellek, ağ ve disk G/Ç**. Durum filtresi
+  (Tümü / Çalışan / Durmuş / Duraklatılmış) ve sıralama (ad, tarih, CPU, bellek).
+- **İmajlar:** Tümü / Kullanımda / Kullanılmıyor / Etiketsiz filtresi; tarih, boyut ya da ada göre sıralama.
+- Başlat / durdur / yeniden başlat / sil (silmeden önce sorar). **Loglar** ve **Terminal** konteyner için yeni bir
+  sekme açar (`docker logs -f`, `docker exec -it … bash|sh`).
+- **Yenileme elle yapılır** (Yenile, F5). İstersen üst çubuktan otomatik aralık seç: 5 sn / 10 sn / 30 sn / 1 dk; seçili
+  olduğu sürece kaynak kullanımının arttığını söyleyen bir uyarı görünür. Panel kapalıyken hiçbir şey çalışmaz.
+
 ## Görünüm
 
 `Ctrl+,` ile açılan panelden: 6 tema (**Gece**, **Monokrom**, **Minimal Siyah**, Okyanus, Kehribar, Açık),
 yüklü monospace yazı tipleri, punto (8–32), satır aralığı, yazı rengi ve vurgu rengi, imleç biçimi. Değişiklikler
 anında uygulanır ve hatırlanır. Temalar `themes.js`, panel `settings.js` dosyasında.
+
+**Performans:** terminal başına geri kaydırma (2.000–50.000 satır) ve donanım hızlandırma. Hızlandırma varsayılan olarak
+kapalı: ölçümde ~85 MB daha az bellek (boşta toplam ~165 MB), yalnızca çok yoğun çıktıda biraz daha fazla işlemci.
+
+**Uzun komut bildirimi:** 15 saniyeden uzun süren bir komut, sen başka bir terminale bakarken biterse o terminal
+işaretlenir; pencere arka plandaysa bildirim gelir.
+
+Onay pencereleri ve menüler (≡, gezgin sağ tık) uygulamanın kendi temasıyla çizilir.
 
 ## Oturum Geri Yükleme
 

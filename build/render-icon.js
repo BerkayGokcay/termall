@@ -20,6 +20,9 @@ app.on('window-all-closed', () => {});
 const buildDir = __dirname;
 const iconSvgPath = path.join(buildDir, 'icon.svg');
 const logoSvgPath = path.join(buildDir, 'logo.svg');
+const logoLightSvgPath = path.join(buildDir, 'logo-light.svg');
+const previewDir = process.env.RENDER_PREVIEW_DIR || '';
+const renderCandidates = process.env.RENDER_CANDIDATES || '';
 
 async function renderSvgToPng(svgContent, width, height, outPath, { requireOpaqueCenter = true } = {}) {
   const win = new BrowserWindow({
@@ -108,14 +111,42 @@ async function renderSvgToPng(svgContent, width, height, outPath, { requireOpaqu
 
 app.whenReady().then(async () => {
   try {
+    if (renderCandidates) {
+      const candidatesDir = path.join(buildDir, 'candidates');
+      const names =
+        renderCandidates === '1' || renderCandidates === 'all'
+          ? ['a', 'b', 'c']
+          : renderCandidates.split(',').map((s) => s.trim()).filter(Boolean);
+      for (const name of names) {
+        const svgPath = path.join(candidatesDir, `${name}.svg`);
+        if (!fs.existsSync(svgPath)) continue;
+        const svg = fs.readFileSync(svgPath, 'utf8');
+        await renderSvgToPng(svg, 256, 256, path.join(candidatesDir, `${name}-256.png`));
+        await renderSvgToPng(svg, 32, 32, path.join(candidatesDir, `${name}-32.png`));
+        await renderSvgToPng(svg, 16, 16, path.join(candidatesDir, `${name}-16.png`));
+      }
+      return;
+    }
+
     const iconSvg = fs.readFileSync(iconSvgPath, 'utf8');
     await renderSvgToPng(iconSvg, 1024, 1024, path.join(buildDir, 'icon.png'));
     await renderSvgToPng(iconSvg, 256, 256, path.join(buildDir, 'icon-256.png'));
 
     const logoSvg = fs.readFileSync(logoSvgPath, 'utf8');
-    await renderSvgToPng(logoSvg, 840, 224, path.join(buildDir, 'logo.png'), {
+    await renderSvgToPng(logoSvg, 936, 224, path.join(buildDir, 'logo.png'), {
       requireOpaqueCenter: false,
     });
+
+    if (previewDir) {
+      fs.mkdirSync(previewDir, { recursive: true });
+      await renderSvgToPng(iconSvg, 16, 16, path.join(previewDir, 'icon-16.png'));
+      await renderSvgToPng(iconSvg, 32, 32, path.join(previewDir, 'icon-32.png'));
+      await renderSvgToPng(iconSvg, 256, 256, path.join(previewDir, 'icon-256.png'));
+      const logoLightSvg = fs.readFileSync(logoLightSvgPath, 'utf8');
+      await renderSvgToPng(logoLightSvg, 936, 224, path.join(previewDir, 'logo-light.png'), {
+        requireOpaqueCenter: false,
+      });
+    }
   } catch (err) {
     console.error(err);
     process.exitCode = 1;

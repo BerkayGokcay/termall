@@ -1,4 +1,4 @@
-// Color themes for BTerm: loaded via <script> in renderer and require()d by main.
+// Color themes for TermAll: loaded via <script> in renderer and require()d by main.
 const themes = {
   night: {
     name: 'Gece',

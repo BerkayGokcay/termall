@@ -70,10 +70,15 @@ const explorer = (() => {
       el.oncontextmenu = async e => {
         e.preventDefault();
         select(el, p);
-        const act = await api.fsMenu(p, it.dir);
-        if (act === 'split') cmds.split('row', p);
-        else if (act === 'cd') cd(p);
-        else if (act === 'paste') pastePath(p);
+        ui.menu([
+          ...(it.dir
+            ? [{ label: 'Burada terminal aç (sağa böl)', click: () => cmds.split('row', p) }, { label: 'Bu klasöre geç (cd)', click: () => cd(p) }]
+            : [{ label: 'Varsayılan uygulamayla aç', click: () => api.openPath(p) }]),
+          { label: 'Yolu terminale yapıştır', click: () => pastePath(p) },
+          'sep',
+          { label: navigator.userAgent.includes('Windows') ? "Windows Gezgini'nde göster" : 'Dosya yöneticisinde göster', click: () => api.reveal(p) },
+          { label: 'Yolu kopyala', click: () => navigator.clipboard.writeText(p) },
+        ], { x: e.clientX, y: e.clientY });
       };
       into.push(el);
       if (open) await addDir(into, p, depth + 1);

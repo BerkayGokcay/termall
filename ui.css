@@ -1,0 +1,78 @@
+/* In-app confirm dialog + context menu (ui.js). Theme variables only, so every theme applies. */
+.ui-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60; /* above the Docker (44) / Görünüm (45) panels: a confirm can come from them */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(4, 6, 10, 0.55);
+  backdrop-filter: blur(2px);
+  animation: ui-fade 110ms ease;
+}
+.ui-dialog {
+  width: min(420px, calc(100vw - 40px));
+  padding: 18px 18px 14px;
+  background: var(--bg-sidebar);
+  color: var(--text-primary);
+  border: 1px solid var(--border-hover);
+  border-radius: var(--radius-pane);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--border-subtle);
+  animation: ui-pop 130ms ease;
+}
+.ui-dialog-title { font-size: 14.5px; font-weight: 650; color: var(--text-bright); margin-bottom: 8px; }
+.ui-dialog-msg { font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+.ui-dialog-msg p { margin: 0; min-height: 0.6em; }
+.ui-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.ui-btn {
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--border-hover);
+  border-radius: var(--radius-control);
+  background: var(--bg-pane);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.ui-btn:hover { background: var(--bg-hover); }
+.ui-btn:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 1px; }
+.ui-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--bg-base); font-weight: 600; }
+.ui-btn.primary:hover { filter: brightness(1.08); }
+.ui-btn.primary.danger { background: var(--danger); border-color: var(--danger); }
+
+.ui-menu {
+  position: fixed;
+  z-index: 70;
+  min-width: 200px;
+  max-width: 360px;
+  padding: 5px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border-hover);
+  border-radius: var(--radius-control);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+  font-size: 12.5px;
+  outline: none;
+  animation: ui-fade 90ms ease;
+}
+.ui-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px 0 6px;
+  border-radius: var(--radius-item);
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ui-menu-item.active { background: var(--accent-soft); color: var(--text-bright); }
+.ui-menu-item.danger { color: var(--danger); }
+.ui-menu-item.disabled { opacity: 0.45; cursor: default; }
+.ui-menu-check { width: 14px; flex: none; text-align: center; color: var(--accent); }
+.ui-menu-label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.ui-menu-hint { flex: none; color: var(--text-muted); font-size: 11px; }
+.ui-menu-sep { height: 1px; margin: 5px 6px; background: var(--border); }
+
+@keyframes ui-fade { from { opacity: 0; } }
+@keyframes ui-pop { from { opacity: 0; transform: scale(0.97); } }

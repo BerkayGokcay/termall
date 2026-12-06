@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, Notification, screen, shell, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, Notification, screen, shell } = require('electron');
 const pty = require('@lydell/node-pty');
 const fs = require('fs');
 const os = require('os');
@@ -8,8 +8,8 @@ const theme = require('./theme');
 const themes = require('./themes');
 const sessions = require('./sessions');
 
-// Same folder for `npm start` and the packaged exe (whose productName would otherwise make it %APPDATA%\BTerm).
-// Kept as "terminal-app" after the rename to BTerm so existing sessions carry over.
+// Same folder for `npm start` and the packaged exe (whose productName would otherwise make it %APPDATA%\TermAll).
+// Kept as "terminal-app" through the renames (BTerm, TermAll) so existing sessions carry over.
 // TERMINAL_APP_DATA: separate profile (tests) so it never touches the real session.
 app.setPath('userData', process.env.TERMINAL_APP_DATA || path.join(app.getPath('appData'), 'terminal-app'));
 
@@ -197,6 +197,11 @@ ipcMain.handle('ai:session', (_e, cli, cwd, since) => sessions.latest(cli, cwd, 
 ipcMain.handle('ai:resume', (_e, cli, id) => sessions.resumeCommand(cli, id));
 ipcMain.handle('ai:list', (_e, cwd) => (sessions.list ? sessions.list(cwd) : []));
 
+// --- Docker panel ------------------------------------------------------------
+// Loaded on first use. dockerapi.js runs the docker CLI without a shell and validates every container/image ref.
+const DOCKER_FNS = ['status', 'containers', 'images', 'stats', 'containerAction', 'removeImage', 'terminalCommand'];
+ipcMain.handle('docker', (_e, fn, ...args) => (DOCKER_FNS.includes(fn) ? require('./dockerapi')[fn](...args) : null));
+
 // Theme change: native title bar (min/max/close area) + window background follow it.
 const HEX = /^#[0-9a-f]{6}$/i;
 ipcMain.on('window:colors', (_e, w) => {
@@ -302,19 +307,8 @@ ipcMain.handle('snippets', () => {
     return Array.isArray(list) ? list.filter(s => s && typeof s.name === 'string' && typeof s.text === 'string') : [];
   } catch { return []; }
 });
-// Resolves with an action the renderer handles (split / cd / paste), or null.
-ipcMain.handle('fs:menu', (_e, { path: p, dir }) => new Promise(resolve => {
-  const pick = v => () => resolve(v);
-  Menu.buildFromTemplate([
-    ...(dir
-      ? [{ label: 'Burada terminal aç (sağa böl)', click: pick('split') }, { label: 'Bu klasöre geç (cd)', click: pick('cd') }]
-      : [{ label: 'Varsayılan uygulamayla aç', click: () => shell.openPath(p) }]),
-    { label: 'Yolu terminale yapıştır', click: pick('paste') },
-    { type: 'separator' },
-    { label: "Windows Gezgini'nde göster", click: () => shell.showItemInFolder(p) },
-    { label: 'Yolu kopyala', click: () => clipboard.writeText(p) },
-  ]).popup({ window: win, callback: () => setTimeout(() => resolve(null), 50) }); // close may fire before click
-}));
+// Explorer context menu (the menu itself is in-app, ui.js): reveal in Explorer / the file manager.
+ipcMain.handle('fs:reveal', (_e, p) => { shell.showItemInFolder(String(p)); });
 
 // Unpackaged: launch electron.exe with this folder; packaged: the exe itself.
 const loginOpts = () => (app.isPackaged ? {} : { path: process.execPath, args: [app.getAppPath()] });
@@ -328,28 +322,12 @@ function setAutostart(on) {
   const q = s => `"${s.replace(/(["`$\\])/g, '\\$1')}"`;
   const exec = process.env.APPIMAGE ? q(process.env.APPIMAGE) : [process.execPath, ...(app.isPackaged ? [] : [app.getAppPath()])].map(q).join(' ');
   fs.mkdirSync(path.dirname(AUTOSTART), { recursive: true });
-  fs.writeFileSync(AUTOSTART, `[Desktop Entry]\nType=Application\nName=BTerm\nExec=${exec}\nX-GNOME-Autostart-enabled=true\n`);
+  fs.writeFileSync(AUTOSTART, `[Desktop Entry]\nType=Application\nName=TermAll\nExec=${exec}\nX-GNOME-Autostart-enabled=true\n`);
 }
 
-ipcMain.on('menu', () => {
-  const cmd = (...a) => () => send('cmd', ...a);
-  const key = accelerator => ({ accelerator, registerAccelerator: false });
-  Menu.buildFromTemplate([
-    ...available.map(id => ({ label: 'Yeni sekme: ' + SHELLS[id].label, click: cmd('newTab', id) })),
-    { type: 'separator' },
-    { label: 'Sağa böl', ...key('Ctrl+Shift+D'), click: cmd('split', 'row') },
-    { label: 'Aşağı böl', ...key('Ctrl+Shift+E'), click: cmd('split', 'col') },
-    { label: 'Paneli kapat', ...key('Ctrl+Shift+W'), click: cmd('close') },
-    { type: 'separator' },
-    {
-      label: IS_WIN ? 'Windows açılışında başlat' : 'Oturum açılışında başlat', type: 'checkbox',
-      checked: getAutostart(),
-      click: i => setAutostart(i.checked),
-    },
-    { label: 'Görünüm…', accelerator: 'Ctrl+,', click: () => send('cmd', 'settings') },
-    { label: 'Geliştirici araçları', click: () => win.webContents.toggleDevTools() },
-  ]).popup({ window: win });
-});
+// ≡ menu items that need the main process (the menu itself is in-app, renderer appMenu()).
+ipcMain.handle('app:autostart', (_e, on) => { if (typeof on === 'boolean') setAutostart(on); return getAutostart(); });
+ipcMain.on('app:devtools', () => win?.webContents.toggleDevTools());
 
 // --- window ---------------------------------------------------------------
 // TERMINAL_APP_HEADLESS=1 (automated tests): the window renders normally but off-screen, without a taskbar button,
@@ -357,6 +335,9 @@ ipcMain.on('menu', () => {
 const HEADLESS = !!process.env.TERMINAL_APP_HEADLESS;
 // Off-screen counts as "occluded" on Windows and Chromium stops producing frames (no rAF / ResizeObserver).
 if (HEADLESS) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+// Hardware acceleration only if enabled in Görünüm → Performans: measured, off saves ~85 MB (the GPU process) for
+// ~20% more CPU during huge output floods only. Must be decided before the app is ready (needs a restart).
+if (!state.layout?.settings?.gpu) app.disableHardwareAcceleration();
 function createWindow() {
   const b = HEADLESS ? { x: -20000, y: -20000, width: 1100, height: 700 } : state.bounds; // (-32000 would mean "minimized")
   // Skip saved bounds if that monitor is gone, otherwise the window opens off-screen.
@@ -370,13 +351,13 @@ function createWindow() {
     // and Linux window managers take it from here.
     icon: path.join(__dirname, 'build', 'icon.png'),
     backgroundColor: wc.background,
-    title: 'BTerm',
+    title: 'TermAll',
     // Tab bar is the title bar; Windows draws min/max/close over its right end.
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: wc.titleBar, symbolColor: wc.symbol, height: 36 },
     // backgroundThrottling off: when the window is hidden/covered Chromium would clamp timers (down to once a
     // minute after 5 min), delaying xterm's output processing and the "AI finished" notifications.
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false },
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false },
   });
   if (HEADLESS) win.showInactive();
   else if (state.maximized) win.maximize();
@@ -401,7 +382,7 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null); // default menu binds Ctrl+W / Ctrl+R, which shells need
   // Windows groups taskbar buttons and toasts by this ID (matches build.appId) and takes the taskbar icon from a
   // Start menu shortcut with the same ID. Electron creates one for toasts ("Electron.lnk" when run from source), so
-  // source/test runs get their own ID or the installed BTerm would show Electron's icon.
+  // source/test runs get their own ID or the installed TermAll would show Electron's icon.
   if (IS_WIN) app.setAppUserModelId(app.isPackaged ? 'local.terminal-app' : 'local.terminal-app.dev');
   createWindow();
   setInterval(() => { if (dirty) { dirty = false; save(); } }, 30_000);

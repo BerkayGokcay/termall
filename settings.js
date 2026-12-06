@@ -10,7 +10,10 @@ const settings = (() => {
     accent: null,
     cursorStyle: 'block',
     cursorBlink: false,
+    scrollback: 10000, // lines kept per terminal: the main per-terminal memory cost
+    gpu: false, // hardware acceleration; off saves ~85 MB (GPU process), read by main at startup
   });
+  const SCROLLBACK_STEPS = [2000, 5000, 10000, 20000, 50000];
 
   const FONT_CANDIDATES = [
     'Cascadia Code',
@@ -42,7 +45,7 @@ const settings = (() => {
   // DOM refs
   let $overlay, $card, $themeGrid, $fontSelect, $sizeRange, $sizeNum;
   let $lhRange, $lhNum, $fgColor, $fgReset, $accColor, $accReset;
-  let $cursorGroup, $blinkCheck;
+  let $cursorGroup, $blinkCheck, $sbSelect, $gpuCheck;
 
   function themeMap() {
     return typeof themes === 'object' && themes ? themes : {};
@@ -75,6 +78,8 @@ const settings = (() => {
       ? src.cursorStyle
       : DEFAULTS.cursorStyle;
     const cursorBlink = typeof src.cursorBlink === 'boolean' ? src.cursorBlink : DEFAULTS.cursorBlink;
+    const scrollback = SCROLLBACK_STEPS.includes(src.scrollback) ? src.scrollback : DEFAULTS.scrollback;
+    const gpu = typeof src.gpu === 'boolean' ? src.gpu : DEFAULTS.gpu;
 
     return {
       theme: themeId,
@@ -85,6 +90,8 @@ const settings = (() => {
       accent,
       cursorStyle,
       cursorBlink,
+      scrollback,
+      gpu,
     };
   }
 
@@ -107,6 +114,7 @@ const settings = (() => {
       lineHeight: state.lineHeight,
       cursorStyle: state.cursorStyle,
       cursorBlink: state.cursorBlink,
+      scrollback: state.scrollback,
     };
   }
 
@@ -239,7 +247,7 @@ const settings = (() => {
 
       const dot = el('span', 'st-prev-dot');
       dot.style.background = t.ui['accent'];
-      const barTitle = el('span', 'st-prev-title', 'bterm');
+      const barTitle = el('span', 'st-prev-title', 'termall');
       barTitle.style.color = t.ui['text-muted'];
       bar.append(dot, barTitle);
 
@@ -438,7 +446,32 @@ const settings = (() => {
 
     secCursor.append(rowCursor, rowBlink);
 
-    body.append(secTheme, secType, secColors, secCursor);
+    // Performance: scrollback (live) + hardware acceleration (needs a restart; main reads it at startup).
+    const secPerf = el('section', 'st-section');
+    const rowSb = el('div', 'st-row');
+    rowSb.appendChild(el('span', 'st-row-label', 'Geri kaydırma'));
+    $sbSelect = el('select', 'st-select');
+    $sbSelect.setAttribute('aria-label', 'Terminal başına saklanan satır');
+    for (const n of SCROLLBACK_STEPS) {
+      const o = el('option', '', n.toLocaleString('tr') + ' satır' + (n === DEFAULTS.scrollback ? ' (varsayılan)' : ''));
+      o.value = String(n);
+      $sbSelect.appendChild(o);
+    }
+    $sbSelect.title = 'Her terminalin hafızada tuttuğu çıktı. Az satır = daha az bellek.';
+    $sbSelect.addEventListener('change', () => commit({ scrollback: Number($sbSelect.value) }));
+    rowSb.appendChild($sbSelect);
+    const rowGpu = el('div', 'st-row');
+    rowGpu.appendChild(el('span', 'st-row-label', ''));
+    const gpuLabel = el('label', 'st-check-wrap');
+    $gpuCheck = el('input', 'st-check');
+    $gpuCheck.type = 'checkbox';
+    $gpuCheck.addEventListener('change', () => commit({ gpu: $gpuCheck.checked }));
+    gpuLabel.append($gpuCheck, el('span', '', 'Donanım hızlandırma (yeniden başlatınca)'));
+    gpuLabel.title = 'Kapalı: ~85 MB daha az bellek. Açık: çok yoğun çıktıda biraz daha az işlemci.';
+    rowGpu.appendChild(gpuLabel);
+    secPerf.append(el('div', 'st-label', 'Performans'), rowSb, rowGpu);
+
+    body.append(secTheme, secType, secColors, secCursor, secPerf);
 
     // Footer
     const foot = el('div', 'st-foot');
@@ -525,6 +558,8 @@ const settings = (() => {
       btn.setAttribute('aria-checked', String(active));
     }
     $blinkCheck.checked = state.cursorBlink;
+    $sbSelect.value = String(state.scrollback);
+    $gpuCheck.checked = state.gpu;
   }
 
   function open() {

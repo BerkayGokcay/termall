@@ -1,20 +1,20 @@
 {
-  "name": "bterm",
-  "version": "0.3.3",
-  "description": "BTerm — hafif terminal çoklayıcı: sekmeler, bölmeler, oturum geri yükleme",
-  "homepage": "https://github.com/BerkayGokcay/bterm",
+  "name": "termall",
+  "version": "0.4.0",
+  "description": "TermAll — hafif terminal çoklayıcı: sekmeler, bölmeler, oturum geri yükleme",
+  "homepage": "https://github.com/BerkayGokcay/termall",
   "author": "BerkayGokcay <BerkayGokcay@users.noreply.github.com>",
   "main": "main.js",
   "scripts": {
     "postinstall": "install-electron",
     "start": "electron .",
-    "test": "node test.js && node sessions.test.js && node themes.test.js",
+    "test": "node test.js && node sessions.test.js && node themes.test.js && node dockerapi.test.js",
     "dist": "electron-builder --publish never"
   },
   "type": "commonjs",
   "build": {
     "appId": "local.terminal-app",
-    "productName": "BTerm",
+    "productName": "TermAll",
     "files": [
       "main.js",
       "preload.js",
@@ -32,6 +32,11 @@
       "themes.js",
       "settings.js",
       "settings.css",
+      "dockerapi.js",
+      "dockerpanel.js",
+      "dockerpanel.css",
+      "ui.js",
+      "ui.css",
       "style.css",
       "build/icon.png",
       "index.html",
@@ -54,14 +59,14 @@
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "BTerm"
+      "shortcutName": "TermAll"
     },
     "linux": {
       "target": [
         "AppImage",
         "deb"
       ],
-      "executableName": "bterm",
+      "executableName": "termall",
       "category": "System;TerminalEmulator",
       "synopsis": "Hafif terminal çoklayıcı"
     },
