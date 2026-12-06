@@ -382,7 +382,10 @@ app.on('second-instance', () => {
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null); // default menu binds Ctrl+W / Ctrl+R, which shells need
-  if (IS_WIN) app.setAppUserModelId('local.terminal-app'); // Windows groups/attributes toasts by this (matches build.appId)
+  // Windows groups taskbar buttons and toasts by this ID (matches build.appId) and takes the taskbar icon from a
+  // Start menu shortcut with the same ID. Electron creates one for toasts ("Electron.lnk" when run from source), so
+  // source/test runs get their own ID or the installed BTerm would show Electron's icon.
+  if (IS_WIN) app.setAppUserModelId(app.isPackaged ? 'local.terminal-app' : 'local.terminal-app.dev');
   createWindow();
   setInterval(() => { if (dirty) { dirty = false; save(); } }, 30_000);
 });
