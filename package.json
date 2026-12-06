@@ -1,6 +1,6 @@
 {
   "name": "bterm",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "BTerm — hafif terminal çoklayıcı: sekmeler, bölmeler, oturum geri yükleme",
   "homepage": "https://github.com/BerkayGokcay/bterm",
   "author": "BerkayGokcay <BerkayGokcay@users.noreply.github.com>",
