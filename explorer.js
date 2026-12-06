@@ -82,6 +82,7 @@ const explorer = (() => {
 
   async function refresh() {
     if (!isOpen() || !root) return;
+    aiSessions.follow(root); // keep the AI list on the same folder as the tree, whatever path changed root
     const my = ++gen, rows = [];
     $title.textContent = root.split(/[\\/]/).filter(Boolean).pop() || root;
     $title.title = root;

@@ -1,4 +1,3 @@
-const $tabs = document.getElementById('tabs');
 const $main = document.getElementById('main');
 const panes = new Map(); // pane id -> { el, term, fit, node, alive, started }
 let layout, shells, defaultShell, focused;
@@ -341,12 +340,12 @@ function showDrop(el, side) {
 }
 document.addEventListener('dragover', e => { if (!e.target.closest?.('.pane')) $drop.style.display = 'none'; });
 
-// Drop on a tab: pane joins that tab on the right. i < 0: pane gets a new tab of its own.
-function movePaneToTab(id, i) {
+// Drop on a tab: pane joins that tab on the right. i < 0: pane gets a new tab of its own (in `group`).
+function movePaneToTab(id, i, group = curTab().group) {
   const from = curTab(), node = tree.find(from.root, id), rest = tree.remove(from.root, id);
   if (!node || !rest) return; // a tab's only pane has no header to drag; guard anyway
   from.root = rest;
-  if (i < 0) i = layout.tabs.push({ root: node }) - 1;
+  if (i < 0) i = layout.tabs.push({ root: node, group }) - 1;
   else layout.tabs[i].root = { dir: 'row', ratio: 0.5, a: layout.tabs[i].root, b: node };
   layout.active = i;
   focused = id;
@@ -359,34 +358,170 @@ function tabDropTarget(el, i) {
   return el;
 }
 
+// --- tab sidebar: tabs in user categories (layout.groups; tab.group = group id) ---
+const GROUP_COLORS = ['#5b9cf6', '#7ad892', '#e6c373', '#f07178', '#c592f5', '#5ccfe6'];
+let dragTab = null; // tab object being dragged in the sidebar
+const $tabbar = document.getElementById('tabbar');
+
+const groupOf = t => layout.groups.find(g => g.id === t.group) || null;
+// Sidebar order: ungrouped tabs first, then each category in order (within one: order in layout.tabs).
+const visualTabs = () => [
+  ...layout.tabs.filter(t => !groupOf(t)),
+  ...layout.groups.flatMap(g => layout.tabs.filter(t => t.group === g.id)),
+];
+
+function activate(t) {
+  const g = groupOf(t);
+  if (g) g.collapsed = false;
+  layout.active = layout.tabs.indexOf(t);
+  render();
+}
+function cycleTab(d) {
+  const v = visualTabs(), i = v.indexOf(curTab());
+  activate(v[(i + d + v.length) % v.length]);
+}
+// Move tab t into category groupId (null = none), before tab `before` (null = end).
+function moveTab(t, groupId, before) {
+  const cur = curTab();
+  layout.tabs.splice(layout.tabs.indexOf(t), 1);
+  if (groupId) t.group = groupId; else delete t.group;
+  layout.tabs.splice(before ? layout.tabs.indexOf(before) : layout.tabs.length, 0, t);
+  layout.active = layout.tabs.indexOf(cur);
+  render();
+}
+
+function editable(text, hint, save) {
+  const s = document.createElement('span');
+  s.className = 'name';
+  s.textContent = text;
+  s.title = hint;
+  s.ondblclick = e => { e.stopPropagation(); s.contentEditable = true; s.focus(); document.execCommand('selectAll'); };
+  s.onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); s.blur(); } };
+  s.onblur = () => { s.contentEditable = false; save(s.textContent.trim()); persist(); renderTabs(); panes.get(focused)?.term.focus(); };
+  return s;
+}
+
+// Drop target for a category (header, or the ungrouped list): tabs move into it, panes become a new tab in it.
+function groupDropZone(el, groupId) {
+  el.ondragover = e => { if (dragTab || dragId) { e.preventDefault(); el.classList.add('droptarget'); } };
+  el.ondragleave = () => el.classList.remove('droptarget');
+  el.ondrop = e => {
+    e.preventDefault();
+    if (dragTab) moveTab(dragTab, groupId, null);
+    else if (dragId) movePaneToTab(dragId, -1, groupId || undefined);
+  };
+}
+
+function tabItem(t) {
+  const i = layout.tabs.indexOf(t), ids = tree.ids(t.root);
+  const el = document.createElement('div');
+  el.className = 'tab' + (i === layout.active ? ' active' : '') + (ids.some(id => panes.get(id)?.attention) ? ' attention' : '');
+  el.draggable = true;
+  el.onclick = () => { if (i !== layout.active) activate(t); };
+  const name = editable(tabTitle(t), 'Çift tık: yeniden adlandır · Sürükle: sırala / kategoriye taşı', v => { t.name = v; });
+  el.append(name);
+  const ais = [...new Set(ids.map(id => tree.find(t.root, id).ai).filter(a => a?.running).map(a => a.cli))];
+  if (ais.length) {
+    const tag = document.createElement('span');
+    tag.className = 'tab-ai';
+    tag.textContent = ais.join(' ');
+    el.append(tag);
+  }
+  if (ids.length > 1) {
+    const n = document.createElement('span');
+    n.className = 'tab-count';
+    n.textContent = ids.length;
+    n.title = `${ids.length} panel`;
+    el.append(n);
+  }
+  const x = icon('close', 'x');
+  x.onclick = e => { e.stopPropagation(); closeTab(layout.tabs.indexOf(t)); };
+  el.append(x);
+  el.ondragstart = e => { dragTab = t; e.dataTransfer.effectAllowed = 'move'; };
+  el.ondragend = () => { dragTab = null; $tabbar.querySelectorAll('.droptarget').forEach(d => d.classList.remove('droptarget')); };
+  el.ondragover = e => {
+    if ((dragTab && dragTab !== t) || (dragId && i !== layout.active)) { e.preventDefault(); e.stopPropagation(); el.classList.add('droptarget'); }
+  };
+  el.ondragleave = () => el.classList.remove('droptarget');
+  el.ondrop = e => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (dragTab) moveTab(dragTab, groupOf(t)?.id, t);
+    else if (dragId) movePaneToTab(dragId, layout.tabs.indexOf(t));
+  };
+  return el;
+}
+
+function tabSection(g, tabs) {
+  const sec = document.createElement('div');
+  sec.className = 'tg' + (g?.collapsed ? ' collapsed' : '');
+  if (g) {
+    sec.dataset.group = g.id;
+    sec.style.setProperty('--group', g.color);
+    const head = document.createElement('div');
+    head.className = 'tg-head' + (g.collapsed && tabs.some(t => tree.ids(t.root).some(id => panes.get(id)?.attention)) ? ' attention' : '');
+    head.onclick = e => { if (e.target.isContentEditable) return; g.collapsed = !g.collapsed; persist(); renderTabs(); };
+    const dot = document.createElement('span');
+    dot.className = 'tg-dot';
+    dot.title = 'Rengi değiştir';
+    dot.onclick = e => { e.stopPropagation(); g.color = GROUP_COLORS[(GROUP_COLORS.indexOf(g.color) + 1) % GROUP_COLORS.length]; persist(); renderTabs(); };
+    const count = document.createElement('span');
+    count.className = 'tg-count';
+    count.textContent = tabs.length;
+    const add = icon('plus', 'tg-btn');
+    add.title = 'Bu kategoride yeni sekme';
+    add.onclick = e => { e.stopPropagation(); cmds.newTab(undefined, g.id); };
+    const del = icon('close', 'tg-btn');
+    del.title = 'Kategoriyi kaldır (sekmeler kapanmaz)';
+    del.onclick = e => {
+      e.stopPropagation();
+      layout.groups.splice(layout.groups.indexOf(g), 1);
+      tabs.forEach(t => delete t.group);
+      persist();
+      renderTabs();
+    };
+    head.append(icon('chevron', 'tg-chevron'), dot, editable(g.name, 'Çift tık: yeniden adlandır', v => { g.name = v || 'Kategori'; }), count, add, del);
+    head.draggable = false;
+    groupDropZone(head, g.id);
+    sec.append(head);
+  }
+  const list = document.createElement('div');
+  list.className = 'tg-tabs';
+  if (!g) groupDropZone(list, null);
+  if (!g?.collapsed) list.append(...tabs.map(tabItem));
+  sec.append(list);
+  return sec;
+}
+
 function renderTabs() {
   if (document.activeElement?.isContentEditable) return; // don't clobber a rename in progress
+  layout.groups ||= [];
   const btn = (name, title, fn, cls = '') => {
     const el = document.createElement('div');
     Object.assign(el, { className: ('btn ' + cls).trim(), title, onclick: fn });
     el.append(icon(name));
     return el;
   };
-  $tabs.replaceChildren(
-    ...layout.tabs.map((t, i) => {
-      const el = document.createElement('div');
-      el.className = 'tab' + (i === layout.active ? ' active' : '') +
-        (tree.ids(t.root).some(id => panes.get(id)?.attention) ? ' attention' : '');
-      el.onclick = () => { if (i !== layout.active) { layout.active = i; render(); } };
-      const name = document.createElement('span');
-      name.textContent = tabTitle(t);
-      name.title = 'Yeniden adlandırmak için çift tıkla';
-      name.ondblclick = () => { name.contentEditable = true; name.focus(); document.execCommand('selectAll'); };
-      name.onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); name.blur(); } };
-      name.onblur = () => { name.contentEditable = false; t.name = name.textContent.trim(); persist(); renderTabs(); panes.get(focused)?.term.focus(); };
-      const x = icon('close', 'x');
-      x.onclick = e => { e.stopPropagation(); closeTab(i); };
-      el.append(name, x);
-      return tabDropTarget(el, i);
-    }),
+  document.getElementById('tb-title').textContent = tabTitle(curTab());
+  document.getElementById('tb-actions').replaceChildren(
     tabDropTarget(btn('plus', 'Yeni sekme (Ctrl+Shift+T) — paneli buraya bırak: kendi sekmesine taşı', () => cmds.newTab()), -1),
     btn('sidebar', 'Dosya gezgini (Ctrl+Shift+B)', () => explorer.toggle(), layout.explorer?.open ? 'active' : ''),
     btn('menu', 'Menü', () => api.menu()),
+  );
+  const addGroup = document.createElement('div');
+  addGroup.className = 'tg-add';
+  addGroup.textContent = '+ Kategori ekle';
+  addGroup.onclick = () => {
+    const g = { id: crypto.randomUUID(), name: 'Yeni kategori', color: GROUP_COLORS[layout.groups.length % GROUP_COLORS.length] };
+    layout.groups.push(g);
+    persist();
+    renderTabs();
+    $tabbar.querySelector(`[data-group="${g.id}"] .tg-head .name`).dispatchEvent(new MouseEvent('dblclick'));
+  };
+  $tabbar.replaceChildren(
+    tabSection(null, layout.tabs.filter(t => !groupOf(t))),
+    ...layout.groups.map(g => tabSection(g, layout.tabs.filter(t => t.group === g.id))),
+    addGroup,
   );
 }
 
@@ -425,8 +560,9 @@ function openAiSession(cli, id, cwd) {
 }
 
 const cmds = {
-  newTab: shell => {
-    layout.tabs.push({ root: mkPane(shell || defaultShell) });
+  // New tabs land in the current tab's category unless one is given.
+  newTab: (shell, group = curTab()?.group) => {
+    layout.tabs.push({ root: mkPane(shell || defaultShell), group });
     layout.active = layout.tabs.length - 1;
     render();
   },
@@ -446,8 +582,8 @@ const cmds = {
     focused = id;
     render();
   },
-  next: () => { layout.active = (layout.active + 1) % layout.tabs.length; render(); },
-  prev: () => { layout.active = (layout.active - 1 + layout.tabs.length) % layout.tabs.length; render(); },
+  next: () => cycleTab(1),
+  prev: () => cycleTab(-1),
   copy: () => { const t = panes.get(focused)?.term; if (t?.hasSelection()) navigator.clipboard.writeText(t.getSelection()); },
   paste: () => navigator.clipboard.readText().then(s => panes.get(focused)?.term.paste(s)),
 };
@@ -512,6 +648,7 @@ api.on('cmd', (name, arg) => cmds[name]?.(arg));
   layout = s.layout?.tabs?.length ? s.layout : { tabs: [], active: 0 };
   if (!layout.tabs.length) layout.tabs.push({ root: mkPane(defaultShell) });
   layout.active = Math.min(layout.active || 0, layout.tabs.length - 1);
+  layout.groups ||= [];
   explorer.init(s.home);
   render();
   warmAiPanes();

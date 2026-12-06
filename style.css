@@ -50,24 +50,88 @@ body { display: flex; flex-direction: column; } /* KEEP */
 }
 .icon svg { width: 14px; height: 14px; display: block; }
 
-/* Tab bar doubles as the window title bar: draggable, native buttons drawn on the right (titleBarOverlay). */
-#tabs {
+/* Slim window title bar: draggable, native min/max/close drawn on the right (titleBarOverlay). */
+#titlebar {
   display: flex;
   align-items: center;
   gap: 3px;
   flex: none;
   height: 36px;
-  padding-left: 6px;
+  padding-left: 14px;
   background: var(--bg-base);
   user-select: none;
-  overflow-x: auto;
-  overflow-y: hidden;
   box-sizing: border-box;
   -webkit-app-region: drag; /* KEEP */
   padding-right: calc(100vw - env(titlebar-area-width, calc(100vw - 140px))); /* KEEP: room for min/max/close */
 }
-#tabs::-webkit-scrollbar { height: 0; }
-#tabs > * { -webkit-app-region: no-drag; /* KEEP */ }
+#tb-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+#tb-actions { display: flex; gap: 3px; -webkit-app-region: no-drag; /* KEEP */ }
+
+/* Vertical tab sidebar with categories */
+#tabbar {
+  flex: none;
+  width: 210px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-right: var(--gap);
+  overflow-y: auto;
+  user-select: none;
+}
+#tabbar::-webkit-scrollbar { width: 6px; }
+#tabbar::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+.tg-tabs { display: flex; flex-direction: column; gap: 1px; min-height: 6px; border-radius: var(--radius-control); }
+.tg[data-group] .tg-tabs { margin-left: 9px; padding-left: 6px; border-left: 2px solid color-mix(in srgb, var(--group) 45%, transparent); }
+.tg-tabs.droptarget, .tg-head.droptarget { background: var(--accent-soft); outline: 1px solid var(--accent); }
+.tg-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 4px 0 2px;
+  border-radius: var(--radius-control);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.tg-head:hover { background: var(--bg-hover); color: var(--text-primary); }
+.tg-chevron { width: 14px; color: var(--text-muted); transform: rotate(90deg); transition: transform 140ms ease; }
+.tg-chevron svg { width: 11px; height: 11px; }
+.tg.collapsed .tg-chevron { transform: rotate(0deg); }
+.tg-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--group); box-shadow: 0 0 0 2px color-mix(in srgb, var(--group) 25%, transparent); }
+.tg-head .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-count { font-size: 10.5px; color: var(--text-muted); }
+.tg-btn { width: 18px; height: 18px; border-radius: 4px; opacity: 0; color: var(--text-secondary); transition: opacity 120ms ease, background-color 120ms ease; }
+.tg-btn svg { width: 11px; height: 11px; }
+.tg-head:hover .tg-btn { opacity: 0.8; }
+.tg-btn:hover { opacity: 1; background: var(--bg-tab-active); color: var(--text-bright); }
+.tg-head.attention::after { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #e6c373; box-shadow: 0 0 6px rgba(230, 195, 115, 0.7); }
+.tg-add {
+  margin: 6px 2px;
+  padding: 6px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-control);
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+.tg-add:hover { color: var(--text-primary); border-color: var(--border-hover); }
+.tab .tab-ai { flex: none; font: 10px 'Cascadia Code', 'Cascadia Mono', Consolas, monospace; color: var(--accent); }
+.tab .tab-count { flex: none; min-width: 14px; padding: 0 4px; border-radius: 999px; background: var(--bg-hover); font-size: 10px; text-align: center; color: var(--text-muted); }
 
 .tab, .btn {
   display: flex;
@@ -85,13 +149,14 @@ body { display: flex; flex-direction: column; } /* KEEP */
 
 .tab {
   position: relative;
-  padding: 0 6px 0 11px;
-  max-width: 220px;
-  min-width: 72px;
+  height: 30px;
+  padding: 0 6px 0 12px;
   font-size: 12.5px;
   font-weight: 500;
 }
-.tab > span:first-child {
+.tab .name {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -108,11 +173,11 @@ body { display: flex; flex-direction: column; } /* KEEP */
 .tab.active::after {
   content: '';
   position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 0;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
   background: var(--accent);
 }
 .tab .x {
