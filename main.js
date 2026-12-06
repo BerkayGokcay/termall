@@ -158,15 +158,20 @@ ipcMain.handle('pty:spawn', (_e, { id, shell, cwd, cols, rows }) => {
   try { p = spawnShell(shell, cwd, cols, rows); } catch (e) { return { error: String(e.message || e) }; }
   const old = state.history[id] ?? closedBufs.get(id);
   closedBufs.delete(id);
-  t = { p, buf: old ? old + '\r\n\x1b[0m\x1b[90m── önceki oturum ──\x1b[0m\r\n' : '' };
+  t = { p, buf: old ? old + '\r\n\x1b[0m\x1b[90m── önceki oturum ──\x1b[0m\r\n' : '', out: '', timer: null };
   ptys.set(id, t);
+  // ConPTY delivers output in many small chunks; one IPC message per chunk made a flood (e.g. a big build log)
+  // cost ~2.5 CPU cores. Coalescing for a few ms sends far fewer, larger messages; typing echo stays instant.
+  const flush = () => { clearTimeout(t.timer); t.timer = null; if (t.out) { send('pty:data', id, t.out); t.out = ''; } };
   p.onData(d => {
     t.buf += d;
     if (t.buf.length > 2 * MAX_BUF) t.buf = t.buf.slice(-MAX_BUF);
     dirty = true;
-    send('pty:data', id, d);
+    t.out += d;
+    t.timer ??= setTimeout(flush, 4);
   });
   p.onExit(({ exitCode }) => {
+    flush(); // the last output (an error message?) must arrive before the exit notice
     if (ptys.get(id) !== t) return; // killed on purpose
     ptys.delete(id);
     state.history[id] = t.buf;
@@ -344,6 +349,9 @@ function createWindow() {
   win = new BrowserWindow({
     ...(onScreen ? b : { width: 1100, height: 700 }),
     ...(HEADLESS && { show: false, skipTaskbar: true }),
+    // Window/taskbar icon: the packaged exe has it built in, but `npm start` runs electron.exe (Electron's icon)
+    // and Linux window managers take it from here.
+    icon: path.join(__dirname, 'build', 'icon.png'),
     backgroundColor: wc.background,
     title: 'BTerm',
     // Tab bar is the title bar; Windows draws min/max/close over its right end.
