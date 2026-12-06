@@ -18,12 +18,13 @@ app.disableHardwareAcceleration();
 app.on('window-all-closed', () => {});
 
 const buildDir = __dirname;
-const svgPath = path.join(buildDir, 'icon.svg');
+const iconSvgPath = path.join(buildDir, 'icon.svg');
+const logoSvgPath = path.join(buildDir, 'logo.svg');
 
-async function renderSvgToPng(svgContent, size, outPath) {
+async function renderSvgToPng(svgContent, width, height, outPath, { requireOpaqueCenter = true } = {}) {
   const win = new BrowserWindow({
-    width: size,
-    height: size,
+    width,
+    height,
     useContentSize: true,
     show: false,
     frame: false,
@@ -38,7 +39,7 @@ async function renderSvgToPng(svgContent, size, outPath) {
   });
 
   try {
-    win.setContentSize(size, size);
+    win.setContentSize(width, height);
 
     const html = `<!doctype html>
 <html>
@@ -49,22 +50,22 @@ async function renderSvgToPng(svgContent, size, outPath) {
   html, body {
     margin: 0;
     padding: 0;
-    width: ${size}px;
-    height: ${size}px;
+    width: ${width}px;
+    height: ${height}px;
     background: transparent;
     overflow: hidden;
   }
   svg {
     display: block;
-    width: ${size}px;
-    height: ${size}px;
+    width: ${width}px;
+    height: ${height}px;
   }
 </style>
 </head>
 <body>${svgContent}</body>
 </html>`;
 
-    const htmlPath = path.join(tempProfile, `render-${size}.html`);
+    const htmlPath = path.join(tempProfile, `render-${width}x${height}-${path.basename(outPath)}.html`);
     fs.writeFileSync(htmlPath, html, 'utf8');
 
     const painted = new Promise((resolve) => {
@@ -79,20 +80,20 @@ async function renderSvgToPng(svgContent, size, outPath) {
       'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))'
     );
 
-    const image = await win.webContents.capturePage({ x: 0, y: 0, width: size, height: size });
+    const image = await win.webContents.capturePage({ x: 0, y: 0, width, height });
     const imgSize = image.getSize();
     const bitmap = image.toBitmap();
     const cornerAlpha = bitmap[3];
     const centerIdx = (Math.floor(imgSize.height / 2) * imgSize.width + Math.floor(imgSize.width / 2)) * 4;
     const centerAlpha = bitmap[centerIdx + 3];
 
-    if (imgSize.width !== size || imgSize.height !== size) {
-      throw new Error(`Expected ${size}x${size}, got ${imgSize.width}x${imgSize.height}`);
+    if (imgSize.width !== width || imgSize.height !== height) {
+      throw new Error(`Expected ${width}x${height}, got ${imgSize.width}x${imgSize.height}`);
     }
     if (cornerAlpha !== 0) {
       throw new Error(`Expected transparent corner (alpha 0), got alpha ${cornerAlpha}`);
     }
-    if (centerAlpha !== 255) {
+    if (requireOpaqueCenter && centerAlpha !== 255) {
       throw new Error(`Expected opaque center (alpha 255), got alpha ${centerAlpha}`);
     }
 
@@ -107,9 +108,14 @@ async function renderSvgToPng(svgContent, size, outPath) {
 
 app.whenReady().then(async () => {
   try {
-    const svgContent = fs.readFileSync(svgPath, 'utf8');
-    await renderSvgToPng(svgContent, 1024, path.join(buildDir, 'icon.png'));
-    await renderSvgToPng(svgContent, 256, path.join(buildDir, 'icon-256.png'));
+    const iconSvg = fs.readFileSync(iconSvgPath, 'utf8');
+    await renderSvgToPng(iconSvg, 1024, 1024, path.join(buildDir, 'icon.png'));
+    await renderSvgToPng(iconSvg, 256, 256, path.join(buildDir, 'icon-256.png'));
+
+    const logoSvg = fs.readFileSync(logoSvgPath, 'utf8');
+    await renderSvgToPng(logoSvg, 840, 224, path.join(buildDir, 'logo.png'), {
+      requireOpaqueCenter: false,
+    });
   } catch (err) {
     console.error(err);
     process.exitCode = 1;

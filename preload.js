@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('api', {
   openFile: (file, line, col) => ipcRenderer.invoke('open:file', file, line, col),
   snippets: () => ipcRenderer.invoke('snippets'),
   progress: (value, mode) => ipcRenderer.send('progress', value, mode),
+  windowColors: w => ipcRenderer.send('window:colors', w),
   gitBranch: cwd => ipcRenderer.invoke('git:branch', cwd),
   openPath: p => ipcRenderer.invoke('fs:open', p),
   fsMenu: (path, dir) => ipcRenderer.invoke('fs:menu', { path, dir }),

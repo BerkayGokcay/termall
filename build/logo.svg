@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 112" width="420" height="112">
+  <defs>
+    <linearGradient id="tileBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f1117"/>
+      <stop offset="100%" stop-color="#1b202d"/>
+    </linearGradient>
+    <linearGradient id="bBlue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#76b0ff"/>
+      <stop offset="100%" stop-color="#5b9cf6"/>
+    </linearGradient>
+    <linearGradient id="bGreen" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#86e39d"/>
+      <stop offset="100%" stop-color="#5ec97b"/>
+    </linearGradient>
+  </defs>
+
+  <!-- BTerm Icon Mark (scaled to 96x96 at x=8, y=8) -->
+  <g transform="translate(8 8) scale(0.1875)">
+    <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#tileBg)"/>
+    <rect x="23" y="23" width="466" height="466" rx="109" fill="none" stroke="#2d374e" stroke-width="6"/>
+    <line x1="184" y1="68" x2="184" y2="444" stroke="#252d40" stroke-width="5" stroke-linecap="round"/>
+    <line x1="184" y1="252" x2="444" y2="252" stroke="#252d40" stroke-width="5" stroke-linecap="round"/>
+    <rect x="114" y="102" width="56" height="308" rx="18" fill="url(#bBlue)"/>
+    <path d="M 196 102 H 308 A 69 69 0 0 1 308 240 H 196 A 14 14 0 0 1 182 226 V 116 A 14 14 0 0 1 196 102 Z" fill="url(#bBlue)"/>
+    <rect x="220" y="140" width="102" height="62" rx="26" fill="#131722"/>
+    <path d="M 250 156 L 274 171 L 250 186" fill="none" stroke="#e2e8f0" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 196 264 H 320 A 73 73 0 0 1 320 410 H 196 A 14 14 0 0 1 182 396 V 278 A 14 14 0 0 1 196 264 Z" fill="url(#bBlue)"/>
+    <rect x="220" y="302" width="116" height="70" rx="28" fill="#131722"/>
+    <rect x="246" y="325" width="64" height="24" rx="9" fill="url(#bGreen)"/>
+  </g>
+
+  <!-- Font-independent geometric wordmark: "BTerm" (readable on both dark and light backgrounds) -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- B -->
+    <path d="M 134 31 V 81 M 134 31 H 158 C 169 31 174 36 174 43.5 C 174 51 169 55.5 158 55.5 H 134 M 134 55.5 H 161 C 172.5 55.5 178 60.5 178 68.25 C 178 76 172.5 81 161 81 H 134" stroke="#5b9cf6" stroke-width="8.5"/>
+    <!-- T -->
+    <path d="M 194 31 H 234 M 214 31 V 81" stroke="#6d7f99" stroke-width="8.5"/>
+    <!-- e -->
+    <path d="M 244 62 H 282 C 282 51.5 274 44.5 263 44.5 C 251.5 44.5 243.5 52.5 243.5 63 C 243.5 73.5 251.5 81 264 81 C 271.5 81 277 78.5 280.5 74.5" stroke="#6d7f99" stroke-width="8"/>
+    <!-- r -->
+    <path d="M 299 45.5 V 81 M 299 58 C 299 49.5 305.5 44.5 314.5 44.5 H 319" stroke="#6d7f99" stroke-width="8"/>
+    <!-- m -->
+    <path d="M 336 45.5 V 81 M 336 56.5 C 336 49 341.5 44.5 349.5 44.5 C 357.5 44.5 362.5 49.5 362.5 57.5 V 81 M 362.5 56.5 C 362.5 49 368 44.5 376 44.5 C 384 44.5 389 49.5 389 57.5 V 81" stroke="#6d7f99" stroke-width="8"/>
+  </g>
+  <!-- Subtle terminal cursor accent -->
+  <rect x="401" y="73" width="10" height="8" rx="2.5" fill="url(#bGreen)"/>
+</svg>

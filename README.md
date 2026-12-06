@@ -1,4 +1,6 @@
-# Terminal
+<p align="center"><img src="build/logo.png" alt="BTerm" width="420"></p>
+
+# BTerm
 
 Windows ve Linux için hafif terminal çoklayıcı (Electron + xterm.js + node-pty). Kategorili sekmeler, bölünmüş
 paneller, çökme/yeniden başlatma sonrası oturum geri yükleme ve AI CLI (Claude Code, Gemini CLI, Codex,
@@ -6,14 +8,14 @@ Antigravity) oturum takibi.
 
 ## Kurulum
 
-[Releases](https://github.com/BerkayGokcay/terminal-app/releases) sayfasından indir:
+[Releases](https://github.com/BerkayGokcay/bterm/releases) sayfasından indir:
 
 | Sistem | Dosya | |
 | --- | --- | --- |
-| Windows | `Terminal Setup x.y.z.exe` | Çift tıkla; kurulur, masaüstü ve Başlat menüsü kısayolu oluşur |
-| Windows (kurulumsuz) | `Terminal x.y.z.exe` | Taşınabilir; doğrudan çalışır |
-| Linux | `Terminal-x.y.z.AppImage` | `chmod +x Terminal-*.AppImage && ./Terminal-*.AppImage` |
-| Debian / Ubuntu | `terminal-app_x.y.z_amd64.deb` | `sudo apt install ./terminal-app_*.deb` |
+| Windows | `BTerm Setup x.y.z.exe` | Çift tıkla; kurulur, masaüstü ve Başlat menüsü kısayolu oluşur |
+| Windows (kurulumsuz) | `BTerm x.y.z.exe` | Taşınabilir; doğrudan çalışır |
+| Linux | `BTerm-x.y.z.AppImage` | `chmod +x BTerm-*.AppImage && ./BTerm-*.AppImage` |
+| Debian / Ubuntu | `bterm_x.y.z_amd64.deb` | `sudo apt install ./bterm_*.deb` |
 
 Windows imzasız olduğu için ilk açılışta SmartScreen "Yine de çalıştır" diyebilir.
 
@@ -46,19 +48,21 @@ paketlerini derleyip Release'e ekler.
 | `Ctrl+Shift+B` | Dosya gezginini aç/kapat |
 | `Ctrl+Shift+F` | Terminalde ara (Enter / Shift+Enter, `Aa` büyük-küçük harf, `.*` regex, Esc kapat) |
 | `Alt+Ok tuşları` | O yöndeki panele geç |
-| `Ctrl+Shift+M` / panel başlığına çift tık | Paneli sekmede tam ekran yap / geri al |
+| `Ctrl+Shift+Enter` / ⤢ düğmesi | Terminali tüm pencereyi kaplayan tam ekran görünümde aç; dışına tıkla ya da tekrar bas: kapat |
+| `Ctrl+Shift+M` / panel başlığına çift tık | Paneli sekme içinde büyüt / geri al |
+| `Ctrl+,` / ◐ düğmesi | Görünüm: tema, yazı tipi, punto, satır aralığı, yazı ve vurgu rengi, imleç |
 | `Ctrl` + `+` / `-` / `0`, `Ctrl+tekerlek` | Yazı boyutu büyüt / küçült / sıfırla |
 | `Ctrl+tık` bağlantıya | Tarayıcıda aç |
 | `Ctrl+tık` `dosya.js:42` gibi yola | VS Code'da o satırda aç (yoksa Gezgin'de göster) |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Sekmeler arasında geçiş yap |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Kopyala / Yapıştır |
 | Sağ tık | Seçili metin varsa kopyala, yoksa yapıştır |
-| Sekmeye çift tık | Sekmeyi yeniden adlandır |
+| Sekmeye / terminal adına çift tık | Sekmeyi / terminali yeniden adlandır (boş bırak: klasör adına dön) |
 | Panel başlığını sürükle → başka panelin kenarına bırak | Paneli o tarafa (sol/sağ/üst/alt) taşı |
 | Panel başlığını sürükle → başka panelin ortasına bırak | İki panelin yerini değiştir |
 | Panel başlığını sürükle → bir sekmeye / `+` düğmesine bırak | Paneli o sekmeye / yeni bir sekmeye taşı |
 | Bölücü çizgiyi sürükle | Panel boyutunu ayarla |
-| `≡` menüsü | Kabuk (shell) seçici ve **"açılışta başlat"** ayarı |
+| `≡` menüsü | Kabuk (shell) seçici, Görünüm ve **"açılışta başlat"** ayarı |
 
 ## Sekmeler ve Kategoriler
 
@@ -66,6 +70,10 @@ Sekmeler soldaki kenar çubuğunda durur ve kategorilere ayrılabilir: `+ Katego
 (yeniden adlandır), renk noktasına tıkla (renk değiştir), başlığa tıkla (katla/aç). Sekmeyi başka bir sekmenin
 üstüne sürükle (sırala) ya da kategori başlığına bırak (o kategoriye taşı); bir paneli kategori başlığına
 bırakmak onu o kategoride kendi sekmesine taşır.
+
+Birden fazla terminal içeren sekmelerin altında **her terminal ayrı satırda** listelenir: ad, çalışan AI ya da son
+komut ve durum noktası (mavi: AI çalışıyor, sarı: seni bekliyor). Tıkla: o terminale git · üzerine gel: panel
+vurgulanır · ⤢: tam ekran.
 
 Panel başlığında klasör, **git dalı** (`⎇ main`), son komut ve AI rozeti görünür. CLI'lar OSC 9;4 ilerleme
 bildirirse (ör. Claude Code) panel başlığında ve Windows görev çubuğunda ilerleme çubuğu çıkar. Çalışan bir AI
@@ -106,7 +114,9 @@ Sol kenar çubuğu, odaktaki terminalin klasörünü gösterir ve terminalde `cd
 
 ## Görünüm
 
-Tüm renkler, terminal paleti, font ve ikonlar `theme.js` dosyasında; arayüz stilleri `style.css` dosyasında.
+`Ctrl+,` ile açılan panelden: 6 tema (**Gece**, **Monokrom**, **Minimal Siyah**, Okyanus, Kehribar, Açık),
+yüklü monospace yazı tipleri, punto (8–32), satır aralığı, yazı rengi ve vurgu rengi, imleç biçimi. Değişiklikler
+anında uygulanır ve hatırlanır. Temalar `themes.js`, panel `settings.js` dosyasında.
 
 ## Oturum Geri Yükleme
 

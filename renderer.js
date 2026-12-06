@@ -34,7 +34,8 @@ function getPane(node) {
   const head = document.createElement('div');
   head.className = 'head';
   head.draggable = true;
-  const title = document.createElement('span');
+  // Double-click the name to rename the terminal (empty = back to the folder name); elsewhere on the header: maximize.
+  const title = editable('', '', v => { p.node.name = v || undefined; setTitle(p); });
   const branch = document.createElement('span'); // git branch of the pane's folder
   branch.className = 'branch';
   const bar = document.createElement('div'); // OSC 9;4 progress
@@ -44,9 +45,12 @@ function getPane(node) {
   const ai = document.createElement('span'); // AI CLI badge: name · session id
   ai.className = 'ai';
   ai.onclick = e => { e.stopPropagation(); if (p.node.ai?.id) navigator.clipboard.writeText(p.node.ai.id); };
+  const full = icon('expand', 'x full');
+  full.title = 'Tam ekran aç / kapat (Ctrl+Shift+Enter)';
+  full.onclick = e => { e.stopPropagation(); toggleModal(id); };
   const x = icon('close', 'x');
   x.onclick = () => closePane(id);
-  head.append(title, branch, cmd, ai, x, bar);
+  head.append(title, branch, cmd, ai, full, x, bar);
   const body = document.createElement('div'); // xterm's parent: FitAddon measures this, so no header inside
   body.className = 'body';
   el.append(head, body);
@@ -72,7 +76,7 @@ function getPane(node) {
   };
 
   const term = new Terminal({
-    fontFamily: theme.font.family, fontSize: layout.fontSize || theme.font.size, scrollback: 10000, theme: theme.xterm,
+    ...settings.termOptions(), scrollback: 10000, // theme, font, size, cursor: the Görünüm panel (settings.js)
     allowProposedApi: true, // search match highlighting + "3/17" counter (addons.js)
   });
   const fit = new FitAddon.FitAddon();
@@ -220,13 +224,9 @@ function setProgress(p, state, value) {
   else api.progress(Math.min(...all.map(x => x.value)) / 100, 'normal');
 }
 
+// Ctrl+wheel / Ctrl+± / Ctrl+0: same setting as the Görünüm panel's font size.
 function zoom(step) {
-  layout.fontSize = step ? Math.min(32, Math.max(8, (layout.fontSize || theme.font.size) + step)) : theme.font.size;
-  for (const p of panes.values()) {
-    p.term.options.fontSize = layout.fontSize;
-    if (p.term.element && p.body.isConnected) p.fit.fit();
-  }
-  persist();
+  settings.set({ fontSize: step ? Math.min(32, Math.max(8, settings.current().fontSize + step)) : theme.font.size });
 }
 
 // Alt+Arrow: focus the nearest pane in that direction (by pane centers, favouring the same row/column).
@@ -254,6 +254,32 @@ function toggleMax(id = focused) {
   p.term.focus();
 }
 
+// Full-window view of one pane over the sidebar/explorer ("modal"); the other panes keep running underneath.
+// Not closed by Esc on purpose: AI CLIs (Claude Code: interrupt) and vim need Esc.
+let modalId = null;
+const $backdrop = document.getElementById('backdrop');
+$backdrop.onclick = () => { const id = modalId; closeModal(); panes.get(id)?.term.focus(); };
+const refit = p => requestAnimationFrame(() => p.term.element && p.fit.fit());
+function closeModal() {
+  const p = panes.get(modalId);
+  modalId = null;
+  $backdrop.hidden = true;
+  if (p) { p.el.classList.remove('modal'); refit(p); }
+}
+function toggleModal(id = focused) {
+  if (id === modalId) { closeModal(); return panes.get(id)?.term.focus(); }
+  closeModal();
+  const t = layout.tabs.find(t => tree.ids(t.root).includes(id));
+  if (!t) return;
+  if (t !== curTab()) activate(t); // starts the pane if its tab was never opened
+  setFocus(id);
+  const p = panes.get(id);
+  modalId = id;
+  p.el.classList.add('modal');
+  $backdrop.hidden = false;
+  refit(p);
+}
+
 // Background tabs: start panes whose AI CLI was running, so they resume right away instead of when opened.
 function warmAiPanes() {
   const r = $main.getBoundingClientRect();
@@ -274,6 +300,9 @@ function warmAiPanes() {
 }
 
 function setFocus(id, focusTerm = true) {
+  if (modalId && modalId !== id) closeModal(); // moving focus away leaves the full-window view
+  // Sidebar highlight in place: re-rendering here would swap the row between the two clicks of a double-click.
+  for (const r of document.querySelectorAll('.pane-row')) r.classList.toggle('active', r.dataset.pane === id);
   focused = id;
   for (const [k, q] of panes) {
     q.el.classList.toggle('focused', k === id);
@@ -316,6 +345,7 @@ function build(node) {
 
 function render() {
   $drop.style.display = 'none'; // the dragged header may be re-parented, so dragend isn't guaranteed
+  closeModal(); // the layout is rebuilt (tab switch, split, close): back to the normal view
   const tab = curTab();
   $main.replaceChildren(build(tab.root));
   const ids = tree.ids(tab.root);
@@ -331,16 +361,17 @@ function render() {
   persist();
 }
 
-const paneTitle = n => n.cwd?.split(/[\\/]/).filter(Boolean).pop() || shells[n.shell] || n.shell;
+const paneTitle = n => n.name || n.cwd?.split(/[\\/]/).filter(Boolean).pop() || shells[n.shell] || n.shell;
 const tabTitle = t => t.name || paneTitle(tree.first(t.root));
 function setTitle(p) {
   const n = p.node;
-  p.title.textContent = paneTitle(n);
-  p.title.title = `${shells[n.shell] || n.shell} — ${n.cwd || '~'}\nSürükle: taşı`;
+  if (!p.title.isContentEditable) p.title.textContent = paneTitle(n); // not while being renamed
+  p.title.title = `${shells[n.shell] || n.shell} — ${n.cwd || '~'}\nÇift tık: yeniden adlandır · Sürükle: taşı`;
   p.branch.textContent = n.branch || '';
   p.branch.title = n.branch ? 'Git dalı: ' + n.branch : '';
   p.cmd.textContent = n.lastCmd || '';
   p.cmd.title = n.lastCmd ? 'Son komut: ' + n.lastCmd : '';
+  renderTabsSoon(); // the sidebar lists every terminal with its folder / command / AI
   p.ai.hidden = !n.ai;
   if (!n.ai) return;
   p.ai.textContent = `${n.ai.cli} · ${n.ai.id ? n.ai.id.slice(0, 8) : '…'}`;
@@ -461,11 +492,16 @@ function tabItem(t) {
     n.title = `${ids.length} panel`;
     el.append(n);
   }
+  if (ids.length === 1) { // one terminal: the tab row is that terminal
+    const n = tree.find(t.root, ids[0]);
+    el.title = paneTip(n);
+    el.append(fullBtn(ids[0]));
+  }
   const x = icon('close', 'x');
   x.onclick = e => { e.stopPropagation(); closeTab(layout.tabs.indexOf(t)); };
   el.append(x);
   el.ondragstart = e => { dragTab = t; e.dataTransfer.effectAllowed = 'move'; };
-  el.ondragend = () => { dragTab = null; $tabbar.querySelectorAll('.droptarget').forEach(d => d.classList.remove('droptarget')); };
+  el.ondragend = () => { dragTab = null; $tabbar.querySelectorAll('.droptarget').forEach(d => d.classList.remove('droptarget')); renderTabsSoon(); };
   el.ondragover = e => {
     if ((dragTab && dragTab !== t) || (dragId && i !== layout.active)) { e.preventDefault(); e.stopPropagation(); el.classList.add('droptarget'); }
   };
@@ -476,6 +512,35 @@ function tabItem(t) {
     if (dragTab) moveTab(dragTab, groupOf(t)?.id, t);
     else if (dragId) movePaneToTab(dragId, layout.tabs.indexOf(t));
   };
+  return el;
+}
+
+const paneTip = n => `${shells[n.shell] || n.shell} — ${n.cwd || '~'}` + (n.lastCmd ? `\nSon komut: ${n.lastCmd}` : '') +
+  (n.ai ? `\n${n.ai.cli} oturumu: ${n.ai.id || '…'}${n.ai.running ? ' (çalışıyor)' : ''}` : '');
+function fullBtn(id) {
+  const b = icon('expand', 'x full');
+  b.title = 'Tam ekran aç (Ctrl+Shift+Enter)';
+  b.onclick = e => { e.stopPropagation(); toggleModal(id); };
+  return b;
+}
+// One row per terminal under a tab that has several: folder, AI / last command; click = go there, dblclick = full window.
+function paneRow(t, id) {
+  const n = tree.find(t.root, id);
+  const el = document.createElement('div');
+  el.className = 'pane-row' + (t === curTab() && id === focused ? ' active' : '') +
+    (panes.get(id)?.attention ? ' attention' : '') + (n.ai?.running ? ' busy' : '');
+  el.dataset.pane = id;
+  el.title = paneTip(n) + '\nTıkla: git · İsme çift tık: yeniden adlandır · ⤢: tam ekran';
+  const name = editable(paneTitle(n), 'Çift tık: yeniden adlandır', v => { n.name = v || undefined; const p = panes.get(id); if (p) setTitle(p); });
+  name.classList.add('pr-name');
+  const meta = document.createElement('span');
+  meta.className = 'pr-meta';
+  meta.textContent = n.ai?.running ? n.ai.cli : n.lastCmd || '';
+  el.append(name, meta, fullBtn(id));
+  el.onclick = () => { if (t !== curTab()) activate(t); setFocus(id); };
+  // Same-folder terminals look alike in the list: hovering outlines the pane it stands for.
+  el.onmouseenter = () => panes.get(id)?.el.classList.add('peek');
+  el.onmouseleave = () => panes.get(id)?.el.classList.remove('peek');
   return el;
 }
 
@@ -515,13 +580,23 @@ function tabSection(g, tabs) {
   const list = document.createElement('div');
   list.className = 'tg-tabs';
   if (!g) groupDropZone(list, null);
-  if (!g?.collapsed) list.append(...tabs.map(tabItem));
+  if (!g?.collapsed) {
+    list.append(...tabs.flatMap(t => {
+      const ids = tree.ids(t.root);
+      return [tabItem(t), ...(ids.length > 1 ? ids.map(id => paneRow(t, id)) : [])];
+    }));
+  }
   sec.append(list);
   return sec;
 }
 
+// Coalesces sidebar refreshes (every prompt updates a pane's folder/command) into one per frame.
+let tabsFrame = 0;
+// Skipped while a tab row is dragged (re-rendering would remove it); dragend catches up.
+const renderTabsSoon = () => { tabsFrame ||= requestAnimationFrame(() => { tabsFrame = 0; if (!dragTab) renderTabs(); }); };
 function renderTabs() {
   if (document.activeElement?.isContentEditable) return; // don't clobber a rename in progress
+  for (const p of panes.values()) p.el.classList.remove('peek'); // its row is replaced: no mouseleave will come
   layout.groups ||= [];
   const btn = (name, title, fn, cls = '') => {
     const el = document.createElement('div');
@@ -531,7 +606,7 @@ function renderTabs() {
   };
   document.getElementById('tb-title').textContent = tabTitle(curTab());
   const n = waiting().length;
-  document.title = n ? `(${n}) Terminal` : 'Terminal'; // taskbar shows how many panes wait for you
+  document.title = n ? `(${n}) BTerm` : 'BTerm'; // taskbar shows how many panes wait for you
   const wait = btn('bell', 'Sıradaki bekleyen panele git (Ctrl+Shift+U)', () => cmds.nextAttention(), 'wait');
   wait.append(`${n} bekliyor`);
   wait.hidden = !n;
@@ -539,6 +614,7 @@ function renderTabs() {
     wait,
     tabDropTarget(btn('plus', 'Yeni sekme (Ctrl+Shift+T) — paneli buraya bırak: kendi sekmesine taşı', () => cmds.newTab()), -1),
     btn('sidebar', 'Dosya gezgini (Ctrl+Shift+B)', () => explorer.toggle(), layout.explorer?.open ? 'active' : ''),
+    btn('brush', 'Görünüm: tema, yazı tipi, punto (Ctrl+,)', () => settings.toggle()),
     btn('menu', 'Menü', () => api.menu()),
   );
   const addGroup = document.createElement('div');
@@ -654,6 +730,7 @@ const cmds = {
   nextAttention: () => { const p = waiting()[0]; if (p) cmds.focusPane(p.node.pane); },
   copy: () => { const t = panes.get(focused)?.term; if (t?.hasSelection()) navigator.clipboard.writeText(t.getSelection()); },
   paste: () => navigator.clipboard.readText().then(s => panes.get(focused)?.term.paste(s)),
+  settings: () => settings.toggle(),
 };
 
 const keys = {
@@ -667,6 +744,8 @@ const keys = {
   'Alt+ArrowUp': () => focusDir(0, -1),
   'Alt+ArrowDown': () => focusDir(0, 1),
   'Ctrl+Shift+KeyM': () => toggleMax(),
+  'Ctrl+Shift+Enter': () => toggleModal(),
+  'Ctrl+Shift+NumpadEnter': () => toggleModal(),
   'Ctrl+Shift+KeyZ': () => cmds.reopen(),
   'Ctrl+Shift+KeyU': () => cmds.nextAttention(),
   'Ctrl+Shift+KeyP': () => palette.open(),
@@ -688,7 +767,8 @@ const commandList = [
   { label: 'Paneli kapat', key: 'Ctrl+Shift+W', run: () => cmds.close() },
   { label: 'Kapatılanı geri aç', key: 'Ctrl+Shift+Z', run: () => cmds.reopen() },
   { label: 'Sıradaki bekleyen panele git', key: 'Ctrl+Shift+U', run: () => cmds.nextAttention() },
-  { label: 'Paneli tam ekran yap / geri al', key: 'Ctrl+Shift+M', run: () => toggleMax() },
+  { label: 'Paneli sekme içinde büyüt / geri al', key: 'Ctrl+Shift+M', run: () => toggleMax() },
+  { label: 'Paneli tam ekran (modal) aç / kapat', key: 'Ctrl+Shift+Enter', run: () => toggleModal() },
   { label: 'Dosya gezginini aç/kapat', key: 'Ctrl+Shift+B', run: () => explorer.toggle() },
   { label: 'Terminalde ara', key: 'Ctrl+Shift+F', run: () => keys['Ctrl+Shift+KeyF']() },
   { label: 'Sonraki sekme', key: 'Ctrl+Tab', run: () => cmds.next() },
@@ -697,6 +777,7 @@ const commandList = [
   { label: 'Yazı boyutunu küçült', key: 'Ctrl+-', run: () => zoom(-1) },
   { label: 'Yazı boyutunu sıfırla', key: 'Ctrl+0', run: () => zoom(0) },
   { label: 'Yeni kategori', run: () => document.querySelector('.tg-add')?.click() },
+  { label: 'Görünüm: tema, yazı tipi, punto, renkler', key: 'Ctrl+,', run: () => settings.open() },
 ];
 
 function onKey(e) {
@@ -704,6 +785,11 @@ function onKey(e) {
   if (e.ctrlKey && !e.altKey && e.key in zoomKeys && (!e.shiftKey || e.key === '+')) {
     e.preventDefault();
     zoom(zoomKeys[e.key]);
+    return false;
+  }
+  if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key === ',') { // by printed key: ',' moves between layouts
+    e.preventDefault();
+    settings.toggle();
     return false;
   }
   const f = keys[(e.ctrlKey ? 'Ctrl+' : '') + (e.shiftKey ? 'Shift+' : '') + (e.altKey ? 'Alt+' : '') + e.code];
@@ -741,6 +827,16 @@ api.on('cmd', (name, arg) => cmds[name]?.(arg));
   if (!layout.tabs.length) layout.tabs.push({ root: mkPane(defaultShell) });
   layout.active = Math.min(layout.active || 0, layout.tabs.length - 1);
   layout.groups ||= [];
+  if (layout.fontSize && !layout.settings) layout.settings = { fontSize: layout.fontSize }; // size chosen before 0.3
+  delete layout.fontSize;
+  settings.init({
+    get: () => layout.settings || {},
+    save: v => { layout.settings = v; persist(); },
+    applyTerm: opts => { // font / metrics changes need a refit; panes of hidden tabs refit when shown
+      for (const p of panes.values()) { Object.assign(p.term.options, opts); if (p.term.element && p.body.isConnected) p.fit.fit(); }
+    },
+    applyWindow: w => api.windowColors(w),
+  });
   explorer.init(s.home);
   render();
   warmAiPanes();

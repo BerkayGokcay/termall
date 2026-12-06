@@ -1,20 +1,20 @@
 {
-  "name": "terminal-app",
-  "version": "0.2.1",
-  "description": "Hafif terminal çoklayıcı: sekmeler, bölmeler, oturum geri yükleme",
-  "homepage": "https://github.com/BerkayGokcay/terminal-app",
+  "name": "bterm",
+  "version": "0.3.0",
+  "description": "BTerm — hafif terminal çoklayıcı: sekmeler, bölmeler, oturum geri yükleme",
+  "homepage": "https://github.com/BerkayGokcay/bterm",
   "author": "BerkayGokcay <BerkayGokcay@users.noreply.github.com>",
   "main": "main.js",
   "scripts": {
     "postinstall": "install-electron",
     "start": "electron .",
-    "test": "node test.js && node sessions.test.js",
+    "test": "node test.js && node sessions.test.js && node themes.test.js",
     "dist": "electron-builder --publish never"
   },
   "type": "commonjs",
   "build": {
     "appId": "local.terminal-app",
-    "productName": "Terminal",
+    "productName": "BTerm",
     "files": [
       "main.js",
       "preload.js",
@@ -29,6 +29,9 @@
       "palette.js",
       "palette.css",
       "explorer.js",
+      "themes.js",
+      "settings.js",
+      "settings.css",
       "style.css",
       "index.html",
       "node_modules/**/*"
@@ -50,14 +53,14 @@
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Terminal"
+      "shortcutName": "BTerm"
     },
     "linux": {
       "target": [
         "AppImage",
         "deb"
       ],
-      "executableName": "terminal-app",
+      "executableName": "bterm",
       "category": "System;TerminalEmulator",
       "synopsis": "Hafif terminal çoklayıcı"
     },

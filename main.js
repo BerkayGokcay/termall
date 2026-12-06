@@ -5,9 +5,11 @@ const os = require('os');
 const path = require('path');
 const tree = require('./tree');
 const theme = require('./theme');
+const themes = require('./themes');
 const sessions = require('./sessions');
 
-// Same folder for `npm start` and the packaged exe (whose productName would otherwise make it %APPDATA%\Terminal).
+// Same folder for `npm start` and the packaged exe (whose productName would otherwise make it %APPDATA%\BTerm).
+// Kept as "terminal-app" after the rename to BTerm so existing sessions carry over.
 // TERMINAL_APP_DATA: separate profile (tests) so it never touches the real session.
 app.setPath('userData', process.env.TERMINAL_APP_DATA || path.join(app.getPath('appData'), 'terminal-app'));
 
@@ -190,9 +192,17 @@ ipcMain.handle('ai:session', (_e, cli, cwd, since) => sessions.latest(cli, cwd, 
 ipcMain.handle('ai:resume', (_e, cli, id) => sessions.resumeCommand(cli, id));
 ipcMain.handle('ai:list', (_e, cwd) => (sessions.list ? sessions.list(cwd) : []));
 
+// Theme change: native title bar (min/max/close area) + window background follow it.
+const HEX = /^#[0-9a-f]{6}$/i;
+ipcMain.on('window:colors', (_e, w) => {
+  if (!win || win.isDestroyed() || ![w?.background, w?.titleBar, w?.symbol].every(c => HEX.test(c))) return;
+  win.setBackgroundColor(w.background);
+  if (process.platform !== 'darwin') win.setTitleBarOverlay({ color: w.titleBar, symbolColor: w.symbol });
+});
+
 // A pane wants attention while the window is in the background: flash the taskbar + Windows toast.
 ipcMain.on('attention', (_e, paneId, title, body) => {
-  if (!win || win.isDestroyed() || win.isFocused()) return;
+  if (!win || win.isDestroyed() || win.isFocused() || HEADLESS) return;
   win.flashFrame(true);
   if (!Notification.isSupported()) return;
   const n = new Notification({ title: String(title), body: String(body) });
@@ -296,7 +306,7 @@ function setAutostart(on) {
   const q = s => `"${s.replace(/(["`$\\])/g, '\\$1')}"`;
   const exec = process.env.APPIMAGE ? q(process.env.APPIMAGE) : [process.execPath, ...(app.isPackaged ? [] : [app.getAppPath()])].map(q).join(' ');
   fs.mkdirSync(path.dirname(AUTOSTART), { recursive: true });
-  fs.writeFileSync(AUTOSTART, `[Desktop Entry]\nType=Application\nName=Terminal\nExec=${exec}\nX-GNOME-Autostart-enabled=true\n`);
+  fs.writeFileSync(AUTOSTART, `[Desktop Entry]\nType=Application\nName=BTerm\nExec=${exec}\nX-GNOME-Autostart-enabled=true\n`);
 }
 
 ipcMain.on('menu', () => {
@@ -314,28 +324,37 @@ ipcMain.on('menu', () => {
       checked: getAutostart(),
       click: i => setAutostart(i.checked),
     },
+    { label: 'Görünüm…', accelerator: 'Ctrl+,', click: () => send('cmd', 'settings') },
     { label: 'Geliştirici araçları', click: () => win.webContents.toggleDevTools() },
   ]).popup({ window: win });
 });
 
 // --- window ---------------------------------------------------------------
+// TERMINAL_APP_HEADLESS=1 (automated tests): the window renders normally but off-screen, without a taskbar button,
+// focus stealing or desktop notifications, so test runs never catch the keystrokes of someone working at the PC.
+const HEADLESS = !!process.env.TERMINAL_APP_HEADLESS;
+// Off-screen counts as "occluded" on Windows and Chromium stops producing frames (no rAF / ResizeObserver).
+if (HEADLESS) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 function createWindow() {
-  const b = state.bounds;
+  const b = HEADLESS ? { x: -20000, y: -20000, width: 1100, height: 700 } : state.bounds; // (-32000 would mean "minimized")
   // Skip saved bounds if that monitor is gone, otherwise the window opens off-screen.
-  const onScreen = b && screen.getAllDisplays().some(({ workArea: w }) =>
+  const onScreen = HEADLESS || b && screen.getAllDisplays().some(({ workArea: w }) =>
     b.x < w.x + w.width && b.x + b.width > w.x && b.y < w.y + w.height && b.y + b.height > w.y);
+  const wc = themes[state.layout?.settings?.theme]?.window || theme.window; // saved theme: no color flash at start
   win = new BrowserWindow({
     ...(onScreen ? b : { width: 1100, height: 700 }),
-    backgroundColor: theme.window.background,
-    title: 'Terminal',
+    ...(HEADLESS && { show: false, skipTaskbar: true }),
+    backgroundColor: wc.background,
+    title: 'BTerm',
     // Tab bar is the title bar; Windows draws min/max/close over its right end.
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: theme.window.titleBar, symbolColor: theme.window.symbol, height: 36 },
+    titleBarOverlay: { color: wc.titleBar, symbolColor: wc.symbol, height: 36 },
     // backgroundThrottling off: when the window is hidden/covered Chromium would clamp timers (down to once a
     // minute after 5 min), delaying xterm's output processing and the "AI finished" notifications.
     webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false },
   });
-  if (state.maximized) win.maximize();
+  if (HEADLESS) win.showInactive();
+  else if (state.maximized) win.maximize();
   win.loadFile('index.html');
   // Renderer crash: reload it; shells keep running in this process and get reattached.
   win.webContents.on('render-process-gone', (_e, d) => {
