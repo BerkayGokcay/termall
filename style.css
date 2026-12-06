@@ -384,6 +384,23 @@ body { display: flex; flex-direction: column; } /* KEEP */
 }
 .pane .head .ai.running { background: var(--accent-soft); color: var(--accent); border-color: rgba(91, 156, 246, 0.35); }
 .pane .head .ai[hidden] { display: none; }
+.pane .head .branch { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px 'Cascadia Code', 'Cascadia Mono', Consolas, monospace; color: #7ad892; }
+.pane .head .branch:empty { display: none; }
+.pane .head .branch::before { content: '⎇ '; opacity: .7; }
+
+/* OSC 9;4 progress: thin bar along the bottom edge of the pane header */
+.pane .head { position: relative; }
+.pane .head .progress { position: absolute; left: 0; bottom: -1px; height: 2px; width: 0; background: var(--accent); transition: width 200ms ease; pointer-events: none; }
+.pane .head .progress.s2 { background: var(--danger); }
+.pane .head .progress.s4 { background: #e6c373; }
+.pane .head .progress.s3 { background: linear-gradient(90deg, transparent, var(--accent), transparent); background-size: 40% 100%; background-repeat: no-repeat; animation: progress-indet 1.2s linear infinite; }
+@keyframes progress-indet { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+
+/* Title bar "N bekliyor" button */
+.btn[hidden] { display: none; }
+.btn.wait { gap: 6px; padding: 0 8px; font-size: 12px; color: #e6c373; background: rgba(230, 195, 115, 0.1); border-color: rgba(230, 195, 115, 0.3); }
+.btn.wait:hover { background: rgba(230, 195, 115, 0.18); color: #f5d88c; }
+
 /* AI is producing output (working) */
 .pane .head .ai.busy { animation: ai-pulse 1.2s ease-in-out infinite; }
 @keyframes ai-pulse { 50% { box-shadow: 0 0 0 3px var(--accent-soft); } }

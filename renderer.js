@@ -35,6 +35,10 @@ function getPane(node) {
   head.className = 'head';
   head.draggable = true;
   const title = document.createElement('span');
+  const branch = document.createElement('span'); // git branch of the pane's folder
+  branch.className = 'branch';
+  const bar = document.createElement('div'); // OSC 9;4 progress
+  bar.className = 'progress';
   const cmd = document.createElement('span'); // last command run in this pane
   cmd.className = 'cmd';
   const ai = document.createElement('span'); // AI CLI badge: name · session id
@@ -42,7 +46,7 @@ function getPane(node) {
   ai.onclick = e => { e.stopPropagation(); if (p.node.ai?.id) navigator.clipboard.writeText(p.node.ai.id); };
   const x = icon('close', 'x');
   x.onclick = () => closePane(id);
-  head.append(title, cmd, ai, x);
+  head.append(title, branch, cmd, ai, x, bar);
   const body = document.createElement('div'); // xterm's parent: FitAddon measures this, so no header inside
   body.className = 'body';
   el.append(head, body);
@@ -73,8 +77,8 @@ function getPane(node) {
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
-  addons.attach(term, el);
-  p = { el, body, title, cmd, ai, term, fit, node, alive: false, started: false };
+  addons.attach(term, el, () => panes.get(id)?.node.cwd);
+  p = { el, body, title, branch, bar, cmd, ai, term, fit, node, alive: false, started: false };
   body._pane = p;
   panes.set(id, p);
   ro.observe(body);
@@ -92,8 +96,10 @@ function getPane(node) {
   });
   term.parser.registerOscHandler(9, data => {
     if (p.replaying) return true;
+    if (data.startsWith('4;')) { const [, st, v] = data.split(';'); setProgress(p, +st || 0, +v || 0); return true; }
     if (!data.startsWith('9;')) { notify(p, data); return true; }
     p.node.cwd = data.slice(2).replace(/^"|"$/g, '');
+    api.gitBranch(p.node.cwd).then(b => { if (b !== p.node.branch) { p.node.branch = b || undefined; setTitle(p); } });
     // A prompt means the previous command ended — unless it's the first prompt of a restored AI pane.
     if (p.resume) { api.write(id, p.resume + '\r'); p.resume = null; }
     else if (p.node.ai?.running) { p.node.ai.running = false; notify(p, `${p.node.ai.cli} kapandı`); }
@@ -143,7 +149,10 @@ async function start(p) {
   if (r.fresh) p.resume = resume; // reattached after a renderer crash: the CLI is still running
   if (!p.started && r.buf) {
     p.replaying = true;
-    p.term.write(r.buf, () => (p.replaying = false));
+    // A fresh conpty clears the screen when the shell starts: push the replayed output into scrollback first,
+    // or a short history would be wiped right after being shown.
+    const push = r.fresh ? `\x1b[${p.term.rows};1H` + '\n'.repeat(p.term.rows) : '';
+    p.term.write(r.buf + push, () => (p.replaying = false));
   }
   p.started = true;
 }
@@ -174,7 +183,7 @@ function destroy(id) {
 function notify(p, body) {
   const id = p.node.pane;
   if (id === focused && document.hasFocus()) return; // already looking at it
-  if (!p.attention) { p.attention = true; p.el.classList.add('attention'); renderTabs(); }
+  if (!p.attention) { p.attention = true; p.attentionAt = Date.now(); p.el.classList.add('attention'); renderTabs(); }
   if (!document.hasFocus() && Date.now() - (p.notifiedAt || 0) > 10_000) {
     p.notifiedAt = Date.now();
     api.attention(id, paneTitle(p.node) + (p.node.ai ? ` — ${p.node.ai.cli}` : ''), body);
@@ -193,6 +202,21 @@ function activity(p) {
     p.ai.classList.remove('busy');
     if (worked && p.node.ai?.running) notify(p, `${p.node.ai.cli} işini bitirdi, girdi bekliyor`);
   }, 4000);
+}
+
+// OSC 9;4;state;percent (state 0 clear, 1 normal, 2 error, 3 indeterminate, 4 paused) — same as Windows Terminal.
+function setProgress(p, state, value) {
+  p.progress = state ? { state, value: Math.min(100, Math.max(0, value)) } : null;
+  p.bar.className = 'progress' + (p.progress ? ' s' + state : '');
+  p.bar.style.width = p.progress ? (state === 3 ? '100%' : (state === 2 && !value ? 100 : p.progress.value) + '%') : '0';
+  // Taskbar shows the most urgent pane: error > paused > indeterminate > lowest percent.
+  const all = [...panes.values()].map(q => q.progress).filter(Boolean);
+  const pick = st => all.find(x => x.state === st);
+  if (!all.length) api.progress(0, 'none');
+  else if (pick(2)) api.progress((pick(2).value || 100) / 100, 'error');
+  else if (pick(4)) api.progress((pick(4).value || 100) / 100, 'paused');
+  else if (pick(3)) api.progress(1, 'indeterminate');
+  else api.progress(Math.min(...all.map(x => x.value)) / 100, 'normal');
 }
 
 function zoom(step) {
@@ -312,6 +336,8 @@ function setTitle(p) {
   const n = p.node;
   p.title.textContent = paneTitle(n);
   p.title.title = `${shells[n.shell] || n.shell} — ${n.cwd || '~'}\nSürükle: taşı`;
+  p.branch.textContent = n.branch || '';
+  p.branch.title = n.branch ? 'Git dalı: ' + n.branch : '';
   p.cmd.textContent = n.lastCmd || '';
   p.cmd.title = n.lastCmd ? 'Son komut: ' + n.lastCmd : '';
   p.ai.hidden = !n.ai;
@@ -503,7 +529,13 @@ function renderTabs() {
     return el;
   };
   document.getElementById('tb-title').textContent = tabTitle(curTab());
+  const n = waiting().length;
+  document.title = n ? `(${n}) Terminal` : 'Terminal'; // taskbar shows how many panes wait for you
+  const wait = btn('bell', 'Sıradaki bekleyen panele git (Ctrl+Shift+U)', () => cmds.nextAttention(), 'wait');
+  wait.append(`${n} bekliyor`);
+  wait.hidden = !n;
   document.getElementById('tb-actions').replaceChildren(
+    wait,
     tabDropTarget(btn('plus', 'Yeni sekme (Ctrl+Shift+T) — paneli buraya bırak: kendi sekmesine taşı', () => cmds.newTab()), -1),
     btn('sidebar', 'Dosya gezgini (Ctrl+Shift+B)', () => explorer.toggle(), layout.explorer?.open ? 'active' : ''),
     btn('menu', 'Menü', () => api.menu()),
@@ -532,22 +564,41 @@ function afterClose() {
   render();
 }
 
-function closeTab(i) {
-  tree.ids(layout.tabs[i].root).forEach(destroy);
+// Recently closed panes/tabs for Ctrl+Shift+Z. Nodes keep cwd + AI state, so a reopened AI pane resumes itself;
+// main keeps their scrollback (closedBufs) under the same pane id.
+const closed = [];
+const remember = entry => { closed.push(entry); if (closed.length > 10) closed.shift(); };
+const runningAis = root => tree.ids(root).map(id => tree.find(root, id).ai).filter(a => a?.running).map(a => a.cli);
+function confirmClose(root) {
+  const ais = runningAis(root);
+  return !ais.length || confirm(`${ais.join(', ')} çalışıyor. Kapatılsın mı?\n\n(Ctrl+Shift+Z ile kaldığı yerden geri açabilirsin.)`);
+}
+
+function closeTab(i, ask = true) {
+  const t = layout.tabs[i];
+  if (ask && !confirmClose(t.root)) return;
+  remember({ tab: t });
+  tree.ids(t.root).forEach(destroy);
   layout.tabs.splice(i, 1);
   if (layout.active > i) layout.active--;
   afterClose();
 }
 
-function closePane(id) {
+function closePane(id, ask = true) {
   const i = layout.tabs.findIndex(t => tree.find(t.root, id));
   if (i < 0) return;
   const root = tree.remove(layout.tabs[i].root, id);
-  if (!root) return closeTab(i);
+  if (!root) return closeTab(i, ask);
+  const node = tree.find(layout.tabs[i].root, id);
+  if (ask && !confirmClose(node)) return;
+  remember({ pane: node });
   destroy(id);
   layout.tabs[i].root = root;
   afterClose();
 }
+
+// Panes waiting for the user, oldest first.
+const waiting = () => [...panes.values()].filter(p => p.attention).sort((a, b) => a.attentionAt - b.attentionAt);
 
 // Reopen a past AI session: new pane on the right in its folder; start() types the resume command at the first prompt.
 function openAiSession(cli, id, cwd) {
@@ -584,6 +635,22 @@ const cmds = {
   },
   next: () => cycleTab(1),
   prev: () => cycleTab(-1),
+  reopen: () => {
+    const e = closed.pop();
+    if (!e) return;
+    if (e.tab) {
+      layout.tabs.push(e.tab);
+      layout.active = layout.tabs.length - 1;
+      focused = tree.first(e.tab.root).pane;
+    } else {
+      const tab = curTab();
+      const src = tree.find(tab.root, focused) || tree.first(tab.root);
+      tab.root = tree.replace(tab.root, src.pane, old => ({ dir: 'row', ratio: 0.5, a: old, b: e.pane }));
+      focused = e.pane.pane;
+    }
+    render();
+  },
+  nextAttention: () => { const p = waiting()[0]; if (p) cmds.focusPane(p.node.pane); },
   copy: () => { const t = panes.get(focused)?.term; if (t?.hasSelection()) navigator.clipboard.writeText(t.getSelection()); },
   paste: () => navigator.clipboard.readText().then(s => panes.get(focused)?.term.paste(s)),
 };
@@ -599,6 +666,9 @@ const keys = {
   'Alt+ArrowUp': () => focusDir(0, -1),
   'Alt+ArrowDown': () => focusDir(0, 1),
   'Ctrl+Shift+KeyM': () => toggleMax(),
+  'Ctrl+Shift+KeyZ': () => cmds.reopen(),
+  'Ctrl+Shift+KeyU': () => cmds.nextAttention(),
+  'Ctrl+Shift+KeyP': () => palette.open(),
   'Ctrl+Shift+KeyF': () => { const p = panes.get(focused); if (p) addons.openSearch(p.term, p.el); },
   'Ctrl+Tab': cmds.next,
   'Ctrl+Shift+Tab': cmds.prev,
@@ -608,6 +678,25 @@ const keys = {
 
 // Zoom goes by the printed key (e.key), not position: '+', '-', '0' sit on different keys in TR vs US layouts.
 const zoomKeys = { '+': 1, '=': 1, '-': -1, '0': 0 };
+
+// Commands shown in the palette (palette.js reads this; shells are appended at startup).
+const commandList = [
+  { label: 'Yeni sekme', key: 'Ctrl+Shift+T', run: () => cmds.newTab() },
+  { label: 'Sağa böl', key: 'Ctrl+Shift+D', run: () => cmds.split('row') },
+  { label: 'Aşağı böl', key: 'Ctrl+Shift+E', run: () => cmds.split('col') },
+  { label: 'Paneli kapat', key: 'Ctrl+Shift+W', run: () => cmds.close() },
+  { label: 'Kapatılanı geri aç', key: 'Ctrl+Shift+Z', run: () => cmds.reopen() },
+  { label: 'Sıradaki bekleyen panele git', key: 'Ctrl+Shift+U', run: () => cmds.nextAttention() },
+  { label: 'Paneli tam ekran yap / geri al', key: 'Ctrl+Shift+M', run: () => toggleMax() },
+  { label: 'Dosya gezginini aç/kapat', key: 'Ctrl+Shift+B', run: () => explorer.toggle() },
+  { label: 'Terminalde ara', key: 'Ctrl+Shift+F', run: () => keys['Ctrl+Shift+KeyF']() },
+  { label: 'Sonraki sekme', key: 'Ctrl+Tab', run: () => cmds.next() },
+  { label: 'Önceki sekme', key: 'Ctrl+Shift+Tab', run: () => cmds.prev() },
+  { label: 'Yazı boyutunu büyüt', key: 'Ctrl++', run: () => zoom(1) },
+  { label: 'Yazı boyutunu küçült', key: 'Ctrl+-', run: () => zoom(-1) },
+  { label: 'Yazı boyutunu sıfırla', key: 'Ctrl+0', run: () => zoom(0) },
+  { label: 'Yeni kategori', run: () => document.querySelector('.tg-add')?.click() },
+];
 
 function onKey(e) {
   if (e.type !== 'keydown') return true;
@@ -636,7 +725,8 @@ api.on('pty:exit', (id, code) => {
   const p = panes.get(id);
   if (!p) return;
   p.alive = false;
-  if (code === 0) return closePane(id); // user typed `exit`
+  if (p.progress) setProgress(p, 0, 0);
+  if (code === 0) return closePane(id, false); // user typed `exit`
   p.term.write(`\r\n\x1b[90m[işlem sonlandı (${code}) — yeniden başlatmak için Enter]\x1b[0m\r\n`);
 });
 api.on('cmd', (name, arg) => cmds[name]?.(arg));
@@ -645,6 +735,7 @@ api.on('cmd', (name, arg) => cmds[name]?.(arg));
   const s = await api.getState();
   shells = s.shells;
   defaultShell = s.defaultShell;
+  for (const [id, label] of Object.entries(shells)) commandList.push({ label: 'Yeni sekme: ' + label, run: () => cmds.newTab(id) });
   layout = s.layout?.tabs?.length ? s.layout : { tabs: [], active: 0 };
   if (!layout.tabs.length) layout.tabs.push({ root: mkPane(defaultShell) });
   layout.active = Math.min(layout.active || 0, layout.tabs.length - 1);

@@ -1,9 +1,113 @@
-// Extra terminal features (search, clickable links). Loaded before renderer.js.
+// Extra terminal features (search, clickable links, Unicode 11). Loaded before renderer.js.
 // Contract used by renderer.js:
-//   addons.attach(term, paneEl)     — once per pane, right after the Terminal is created (before term.open)
-//   addons.openSearch(term, paneEl) — Ctrl+Shift+F on the focused pane
+//   addons.attach(term, paneEl, getCwd) — once per pane, right after the Terminal is created (before term.open)
+//   addons.openSearch(term, paneEl)     — Ctrl+Shift+F on the focused pane
 const addons = (() => {
   const states = new WeakMap();
+
+  const URL_RE = /[a-z][a-z0-9+.-]*:\/\/\S+/gi;
+  const FILE_RE = /([A-Za-z]:[\\/][^\s"'`<>|(){}[\]:*?]+|(?:\.\.?[\\/]|[\w.-]+[\\/])[^\s"'`<>|(){}[\]:*?]+|[\w.-]+\.[A-Za-z][A-Za-z0-9]{0,9}(?=(?::\d+|\(\d+)))(?:(?::(\d+)(?::(\d+))?)|(?:\((\d+)(?:,(\d+))?\)))?/g;
+  const BOUNDARY_BEFORE = /[\w/\\:@]/;
+  const EXT_RE = /\.[A-Za-z][A-Za-z0-9]{0,9}$/;
+
+  function resolveWinPath(rawPath, cwd) {
+    const isAbs = /^[A-Za-z]:[\\/]/.test(rawPath);
+    if (!isAbs && !cwd) return null;
+    const combined = (isAbs ? rawPath : `${cwd}\\${rawPath}`).replace(/\//g, '\\');
+    const driveMatch = combined.match(/^([A-Za-z]:)\\?(.*)$/);
+    if (!driveMatch) return null;
+    const stack = [];
+    for (const part of driveMatch[2].split('\\')) {
+      if (!part || part === '.') continue;
+      if (part === '..') { if (stack.length) stack.pop(); }
+      else stack.push(part);
+    }
+    return `${driveMatch[1]}\\${stack.join('\\')}`;
+  }
+
+  function buildColMap(line, text) {
+    if (!/[^\x00-\x7f]/.test(text)) return null;
+    const map = [];
+    let col = 0;
+    while (col < line.length) {
+      const cell = line.getCell(col);
+      if (!cell) break;
+      const w = cell.getWidth();
+      if (w === 0) { col++; continue; }
+      const ch = cell.getChars() || ' ';
+      for (let k = 0; k < ch.length; k++) map.push(col + 1);
+      col += w;
+    }
+    return map;
+  }
+
+  function createFileLinkProvider(term, getCwd, showTip, hideTip) {
+    return {
+      provideLinks(bufferLineNumber, callback) {
+        const line = term.buffer.active.getLine(bufferLineNumber - 1);
+        if (!line) return callback(undefined);
+        const text = line.translateToString(true);
+        if (!text || (!text.includes('/') && !text.includes('\\') && !text.includes('.'))) {
+          return callback(undefined);
+        }
+
+        const urlRanges = [];
+        URL_RE.lastIndex = 0;
+        let um;
+        while ((um = URL_RE.exec(text))) urlRanges.push([um.index, um.index + um[0].length]);
+
+        const links = [];
+        let colMap = undefined;
+        FILE_RE.lastIndex = 0;
+        let m;
+        while ((m = FILE_RE.exec(text))) {
+          const start = m.index;
+          if (start > 0 && BOUNDARY_BEFORE.test(text[start - 1])) continue;
+          let full = m[0];
+          let rawPath = m[1];
+          const lineStr = m[2] || m[4];
+          const colStr = m[3] || m[5];
+
+          if (!lineStr) {
+            const trimmed = rawPath.replace(/[.,;]+$/, '');
+            if (!trimmed) continue;
+            full = full.slice(0, full.length - (rawPath.length - trimmed.length));
+            rawPath = trimmed;
+          }
+          if (/[\\/]$/.test(rawPath)) continue;
+
+          const end = start + full.length;
+          if (urlRanges.some(([u0, u1]) => start < u1 && end > u0)) continue;
+
+          const isAbs = /^[A-Za-z]:[\\/]/.test(rawPath);
+          const isDotRel = /^\.\.?[\\/]/.test(rawPath);
+          if (!isAbs && !isDotRel && !lineStr && !rawPath.includes('\\') && !EXT_RE.test(rawPath)) continue;
+
+          const absPath = resolveWinPath(rawPath, getCwd?.());
+          if (!absPath) continue;
+
+          if (colMap === undefined) colMap = buildColMap(line, text);
+          const x1 = colMap ? (colMap[start] ?? start + 1) : start + 1;
+          const x2 = colMap ? (colMap[end - 1] ?? end) : end;
+          const lineNum = lineStr ? Number(lineStr) : undefined;
+          const colNum = colStr ? Number(colStr) : undefined;
+
+          links.push({
+            range: { start: { x: x1, y: bufferLineNumber }, end: { x: x2, y: bufferLineNumber } },
+            text: full,
+            activate(event) {
+              if (!event.ctrlKey) return;
+              event.preventDefault();
+              api.openFile(absPath, lineNum, colNum);
+            },
+            hover(event) { showTip(event, 'aç'); },
+            leave: hideTip,
+          });
+        }
+        callback(links.length ? links : undefined);
+      },
+    };
+  }
 
   const DECORATIONS = {
     matchBackground: '#26354d',
@@ -157,9 +261,14 @@ const addons = (() => {
   }
 
   return {
-    attach(term, paneEl) {
+    attach(term, paneEl, getCwd) {
       const search = new SearchAddon.SearchAddon();
       term.loadAddon(search);
+
+      if (typeof Unicode11Addon !== 'undefined' && Unicode11Addon.Unicode11Addon) {
+        term.loadAddon(new Unicode11Addon.Unicode11Addon());
+        term.unicode.activeVersion = '11';
+      }
 
       let tip = null;
       const hideTip = () => { if (tip) tip.hidden = true; };
@@ -189,6 +298,7 @@ const addons = (() => {
         { hover: showTip, leave: hideTip },
       );
       term.loadAddon(webLinks);
+      term.registerLinkProvider(createFileLinkProvider(term, getCwd, showTip, hideTip));
 
       states.set(term, {
         term,

@@ -31,7 +31,10 @@ npm run dist
 
 | Kısayol / Eylem | Açıklama |
 | --- | --- |
-| `Ctrl+Shift+T` | Yeni sekme aç |
+| `Ctrl+Shift+P` | Komut paleti: sekme, panel, komut, AI oturumu, snippet ara (`>` `@` `#` `!` önekleri) |
+| `Ctrl+Shift+T` | Yeni sekme aç (aktif sekmenin kategorisinde) |
+| `Ctrl+Shift+Z` | Kapatılan paneli/sekmeyi geri aç (klasör, çıktı ve AI oturumuyla) |
+| `Ctrl+Shift+U` | Sıradaki bekleyen (dikkat isteyen) panele git |
 | `Ctrl+Shift+D` | Sağdan böl (yatay bölme) |
 | `Ctrl+Shift+E` | Alttan böl (dikey bölme) |
 | `Ctrl+Shift+W` | Aktif paneli kapat |
@@ -41,6 +44,7 @@ npm run dist
 | `Ctrl+Shift+M` / panel başlığına çift tık | Paneli sekmede tam ekran yap / geri al |
 | `Ctrl` + `+` / `-` / `0`, `Ctrl+tekerlek` | Yazı boyutu büyüt / küçült / sıfırla |
 | `Ctrl+tık` bağlantıya | Tarayıcıda aç |
+| `Ctrl+tık` `dosya.js:42` gibi yola | VS Code'da o satırda aç (yoksa Gezgin'de göster) |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Sekmeler arasında geçiş yap |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Kopyala / Yapıştır |
 | Sağ tık | Seçili metin varsa kopyala, yoksa yapıştır |
@@ -50,6 +54,20 @@ npm run dist
 | Panel başlığını sürükle → bir sekmeye / `+` düğmesine bırak | Paneli o sekmeye / yeni bir sekmeye taşı |
 | Bölücü çizgiyi sürükle | Panel boyutunu ayarla |
 | `≡` menüsü | Kabuk (shell) seçici ve **"Windows açılışında başlat"** ayarı |
+
+## Sekmeler ve Kategoriler
+
+Sekmeler soldaki kenar çubuğunda durur ve kategorilere ayrılabilir: `+ Kategori ekle`, adına çift tıkla
+(yeniden adlandır), renk noktasına tıkla (renk değiştir), başlığa tıkla (katla/aç). Sekmeyi başka bir sekmenin
+üstüne sürükle (sırala) ya da kategori başlığına bırak (o kategoriye taşı); bir paneli kategori başlığına
+bırakmak onu o kategoride kendi sekmesine taşır.
+
+Panel başlığında klasör, **git dalı** (`⎇ main`), son komut ve AI rozeti görünür. CLI'lar OSC 9;4 ilerleme
+bildirirse (ör. Claude Code) panel başlığında ve Windows görev çubuğunda ilerleme çubuğu çıkar. Çalışan bir AI
+panelini kapatırken onay istenir.
+
+**Snippet'ler:** `%APPDATA%\terminal-app\snippets.json` dosyasına `[{"name": "Test", "text": "npm test"}]`
+biçiminde ekle; komut paletinden seçince odaktaki panele yapıştırılır (Enter'a basılmaz).
 
 ## Son Komut ve AI Oturumları
 

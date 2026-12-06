@@ -18,6 +18,7 @@ const DIR = app.getPath('userData');
 const FILE = path.join(DIR, 'session.json');
 const MAX_BUF = 200_000; // chars of output kept per pane (crash reattach + restore after reboot)
 const ptys = new Map(); // pane id -> { p, buf }
+const closedBufs = new Map(); // pane id -> scrollback of recently closed panes
 let win, dirty = false, saveTimer;
 let state = load();
 state.history ??= {};
@@ -106,7 +107,8 @@ ipcMain.handle('pty:spawn', (_e, { id, shell, cwd, cols, rows }) => {
   }
   let p;
   try { p = spawnShell(shell, cwd, cols, rows); } catch (e) { return { error: String(e.message || e) }; }
-  const old = state.history[id];
+  const old = state.history[id] ?? closedBufs.get(id);
+  closedBufs.delete(id);
   t = { p, buf: old ? old + '\r\n\x1b[0m\x1b[90m── önceki oturum ──\x1b[0m\r\n' : '' };
   ptys.set(id, t);
   p.onData(d => {
@@ -128,6 +130,10 @@ ipcMain.on('pty:resize', (_e, id, cols, rows) => { try { ptys.get(id)?.p.resize(
 ipcMain.on('pty:kill', (_e, id) => {
   const t = ptys.get(id);
   ptys.delete(id);
+  // Keep the scrollback of the last few closed panes in memory for Ctrl+Shift+Z.
+  const buf = t?.buf ?? state.history[id];
+  if (buf) closedBufs.set(id, buf);
+  if (closedBufs.size > 10) closedBufs.delete(closedBufs.keys().next().value);
   delete state.history[id];
   try { t?.p.kill(); } catch {}
 });
@@ -145,6 +151,32 @@ ipcMain.on('attention', (_e, paneId, title, body) => {
   const n = new Notification({ title: String(title), body: String(body) });
   n.on('click', () => { win.show(); win.focus(); send('cmd', 'focusPane', paneId); });
   n.show();
+});
+
+// OSC 9;4 progress from any pane, aggregated by the renderer -> Windows taskbar button.
+const PROGRESS_MODES = ['none', 'normal', 'indeterminate', 'error', 'paused'];
+ipcMain.on('progress', (_e, value, mode) => {
+  if (win && !win.isDestroyed() && PROGRESS_MODES.includes(mode)) win.setProgressBar(Number(value) || 0, { mode });
+});
+
+// Git branch of a folder by reading .git/HEAD (no git process): walks up to the repo root, follows
+// `gitdir:` files (worktrees, submodules). Returns branch name, short sha when detached, or null.
+ipcMain.handle('git:branch', async (_e, cwd) => {
+  try {
+    for (let dir = cwd; dir; ) {
+      const dotgit = path.join(dir, '.git');
+      const st = await fs.promises.stat(dotgit).catch(() => null);
+      if (st) {
+        let gitdir = dotgit;
+        if (st.isFile()) gitdir = path.resolve(dir, (await fs.promises.readFile(dotgit, 'utf8')).replace(/^gitdir:\s*/, '').trim());
+        const head = (await fs.promises.readFile(path.join(gitdir, 'HEAD'), 'utf8')).trim();
+        return head.startsWith('ref: ') ? head.replace(/^ref: refs\/heads\//, '') : head.slice(0, 7);
+      }
+      const up = path.dirname(dir);
+      dir = up === dir ? null : up;
+    }
+  } catch {}
+  return null;
 });
 
 // --- file explorer ----------------------------------------------------------
@@ -165,6 +197,30 @@ ipcMain.handle('fs:list', async (_e, dir) => {
 ipcMain.handle('fs:open', (_e, p) => shell.openPath(p));
 // Links clicked in terminal output: only web URLs, never file:/ms-*: handlers a malicious output could aim at.
 ipcMain.handle('open:url', (_e, url) => /^https?:\/\//i.test(url) && shell.openExternal(url));
+
+// file.js:42 clicked in terminal output: open in VS Code at that line if installed, else just reveal it.
+// Never shell.openPath: Windows' default action for .js/.vbs/.bat/... is to run them.
+const VSCODE = [
+  path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Microsoft VS Code', 'Code.exe'),
+  path.join(process.env.ProgramFiles || '', 'Microsoft VS Code', 'Code.exe'),
+].find(f => fs.existsSync(f));
+ipcMain.handle('open:file', (_e, file, line, col) => {
+  let st;
+  try { st = fs.statSync(file); } catch { return false; }
+  if (!st.isFile()) return false;
+  if (!VSCODE) { shell.showItemInFolder(file); return 'revealed'; }
+  const pos = [file, line, col].filter(v => v !== undefined && v !== null && v !== '').join(':');
+  require('child_process').spawn(VSCODE, ['-g', pos], { detached: true, stdio: 'ignore' }).unref();
+  return 'vscode';
+});
+
+// Snippets for the command palette: %APPDATA%\terminal-app\snippets.json = [{ "name": "...", "text": "..." }]
+ipcMain.handle('snippets', () => {
+  try {
+    const list = JSON.parse(fs.readFileSync(path.join(DIR, 'snippets.json'), 'utf8').replace(/^﻿/, ''));
+    return Array.isArray(list) ? list.filter(s => s && typeof s.name === 'string' && typeof s.text === 'string') : [];
+  } catch { return []; }
+});
 // Resolves with an action the renderer handles (split / cd / paste), or null.
 ipcMain.handle('fs:menu', (_e, { path: p, dir }) => new Promise(resolve => {
   const pick = v => () => resolve(v);
@@ -214,7 +270,9 @@ function createWindow() {
     // Tab bar is the title bar; Windows draws min/max/close over its right end.
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: theme.window.titleBar, symbolColor: theme.window.symbol, height: 36 },
-    webPreferences: { preload: path.join(__dirname, 'preload.js') },
+    // backgroundThrottling off: when the window is hidden/covered Chromium would clamp timers (down to once a
+    // minute after 5 min), delaying xterm's output processing and the "AI finished" notifications.
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false },
   });
   if (state.maximized) win.maximize();
   win.loadFile('index.html');
