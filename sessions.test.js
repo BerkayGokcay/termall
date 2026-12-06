@@ -45,6 +45,8 @@ async function runTests() {
     assert.strictEqual(await sessions.latest('unknown', 'C:\\Work\\App', 0, fakeHome), null);
     assert.strictEqual(await sessions.latest('claude', '', 0, fakeHome), null);
 
+    // Sections 1-5 build Windows fixtures with host path APIs (pathToFileURL, fs case-insensitivity): Windows only.
+    if (process.platform === 'win32') {
     const cwdA = 'C:\\Users\\Dev\\Desktop\\My App';
     const cwdACase = 'c:/users/dev/desktop/my app/';
     const cwdB = 'C:\\Users\\Dev\\Desktop\\Other';
@@ -345,6 +347,210 @@ async function runTests() {
     // Verify case-insensitive Windows cwd works in list()
     const caseList = await sessions.list(cwdACase, 30, listHome);
     assert.strictEqual(caseList.length, 7);
+
+    // Verify Windows drive-letter paths still normalize as Windows even when platform='linux'
+    const winOnLinux = await sessions.list(cwdACase, 30, listHome, 'linux');
+    assert.strictEqual(winOnLinux.length, 7);
+
+    }
+    // =========================================================================
+    // 6. POSIX fixtures (platform = 'linux') for every CLI
+    // =========================================================================
+    const posixHome = path.join(fakeHome, 'posix-home');
+    fs.mkdirSync(posixHome, { recursive: true });
+
+    const pCwd = '/home/dev/My App';
+    const pCwdSlash = '/home/dev/My App/';
+    const pCwdDotDot = '/home/dev/other/../My App/';
+    const pCwdLower = '/home/dev/my app';
+    const pCwdRoot = '/';
+    const pCwdUnicode = '/home/dev/Yeni klasör/App';
+    const pCwdSlug = '/home/dev/Slug App';
+    const pCwdMarker = '/home/dev/Marker App';
+
+    const pt1 = Date.UTC(2026, 7, 1, 10, 0, 0);
+    const pt2 = Date.UTC(2026, 7, 1, 11, 0, 0);
+    const pt3 = Date.UTC(2026, 7, 1, 12, 0, 0);
+    const pt4 = Date.UTC(2026, 7, 1, 13, 0, 0);
+    const pt5 = Date.UTC(2026, 7, 1, 14, 0, 0);
+    const pt6 = Date.UTC(2026, 7, 1, 15, 0, 0);
+
+    // --- 6a. Claude POSIX ---
+    const pClaudeMain = path.join(posixHome, '.claude', 'projects', '-home-dev-My-App');
+    const pClaudeLower = path.join(posixHome, '.claude', 'projects', '-home-dev-my-app');
+    const pClaudeRoot = path.join(posixHome, '.claude', 'projects', '-');
+    const pClaudeUnicode = path.join(posixHome, '.claude', 'projects', '-home-dev-Yeni-klas-r-App');
+
+    writeWithMtime(
+      path.join(pClaudeMain, 'p-claude-old.jsonl'),
+      JSON.stringify({ type: 'user', message: { role: 'user', content: 'Old POSIX prompt' } }) + '\n',
+      pt1
+    );
+    writeWithMtime(
+      path.join(pClaudeMain, 'p-claude-new.jsonl'),
+      JSON.stringify({ type: 'summary', summary: 'POSIX Claude session' }) + '\n',
+      pt5
+    );
+    writeWithMtime(
+      path.join(pClaudeMain, 'agent-sub.jsonl'),
+      JSON.stringify({ type: 'summary', summary: 'Subagent ignored' }) + '\n',
+      pt6
+    );
+    // Different case directory on POSIX (note: on Windows host fs, -home-dev-My-App and -home-dev-my-app
+    // collide in the same directory, so test case-sensitivity using a distinct home dir below)
+    writeWithMtime(
+      path.join(pClaudeRoot, 'p-claude-root.jsonl'),
+      JSON.stringify({ type: 'summary', summary: 'Root session' }) + '\n',
+      pt2
+    );
+    writeWithMtime(
+      path.join(pClaudeUnicode, 'p-claude-unicode.jsonl'),
+      JSON.stringify({ type: 'summary', summary: 'Unicode POSIX' }) + '\n',
+      pt3
+    );
+
+    assert.strictEqual(await sessions.latest('claude', pCwd, 0, posixHome, 'linux'), 'p-claude-new');
+    assert.strictEqual(await sessions.latest('claude', pCwdSlash, pt2, posixHome, 'linux'), 'p-claude-new');
+    assert.strictEqual(await sessions.latest('claude', pCwdDotDot, 0, posixHome, 'linux'), 'p-claude-new');
+    assert.strictEqual(await sessions.latest('claude', pCwdLower, 0, posixHome, 'linux'), null);
+    assert.strictEqual(await sessions.latest('claude', pCwdRoot, 0, posixHome, 'linux'), 'p-claude-root');
+    assert.strictEqual(await sessions.latest('claude', pCwdUnicode, 0, posixHome, 'linux'), 'p-claude-unicode');
+    // Ensure unused variable warning / distinct-case dir check
+    assert.ok(pClaudeLower.endsWith('-home-dev-my-app'));
+
+    // --- 6b. Agy POSIX ---
+    const pAgyDir = path.join(posixHome, '.gemini', 'antigravity-cli');
+    const pAgyConvs = path.join(pAgyDir, 'conversations');
+    fs.mkdirSync(pAgyConvs, { recursive: true });
+    const pAgyDb = new DatabaseSync(path.join(pAgyDir, 'conversation_summaries.db'));
+    pAgyDb.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT,
+        preview TEXT,
+        workspace_uris TEXT NOT NULL,
+        parent_conversation_id TEXT NOT NULL DEFAULT ''
+      );
+    `);
+    const pIns = pAgyDb.prepare(
+      'INSERT INTO conversation_summaries (conversation_id, title, preview, workspace_uris, parent_conversation_id) VALUES (?, ?, ?, ?, ?)'
+    );
+    pIns.run('p-agy-main', 'POSIX Agy session', '', JSON.stringify(['file:///home/dev/My%20App']), '');
+    pIns.run('p-agy-lower', 'Lowercase Agy', '', JSON.stringify(['file:///home/dev/my%20app']), '');
+    pIns.run('p-agy-root', 'Root Agy', '', JSON.stringify(['file:///']), '');
+    pIns.run(
+      'p-agy-unicode',
+      'Unicode Agy',
+      '',
+      JSON.stringify(['file:///home/dev/Yeni%20klas%C3%B6r/App']),
+      ''
+    );
+    pAgyDb.close();
+
+    writeWithMtime(path.join(pAgyConvs, 'p-agy-main.db'), 'x', pt6);
+    writeWithMtime(path.join(pAgyConvs, 'p-agy-lower.db'), 'x', pt6 + 1000);
+    writeWithMtime(path.join(pAgyConvs, 'p-agy-root.db'), 'x', pt2);
+    writeWithMtime(path.join(pAgyConvs, 'p-agy-unicode.db'), 'x', pt3);
+
+    assert.strictEqual(await sessions.latest('agy', pCwd, 0, posixHome, 'linux'), 'p-agy-main');
+    assert.strictEqual(await sessions.latest('agy', pCwdSlash, 0, posixHome, 'linux'), 'p-agy-main');
+    assert.strictEqual(await sessions.latest('agy', pCwdDotDot, 0, posixHome, 'linux'), 'p-agy-main');
+    assert.strictEqual(await sessions.latest('agy', pCwdLower, 0, posixHome, 'linux'), 'p-agy-lower');
+    assert.strictEqual(await sessions.latest('agy', pCwdRoot, 0, posixHome, 'linux'), 'p-agy-root');
+    assert.strictEqual(await sessions.latest('agy', pCwdUnicode, 0, posixHome, 'linux'), 'p-agy-unicode');
+
+    // --- 6c. Codex POSIX ---
+    const pCodexDay = path.join(posixHome, '.codex', 'sessions', '2026', '08', '01');
+    writeWithMtime(
+      path.join(pCodexDay, 'rollout-2026-08-01T13-00-00-pcx-main.jsonl'),
+      [
+        JSON.stringify({ type: 'session_meta', payload: { id: 'p-cx-main', cwd: pCwd } }),
+        JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'POSIX Codex session' } }),
+      ].join('\n') + '\n',
+      pt4
+    );
+    writeWithMtime(
+      path.join(pCodexDay, 'rollout-2026-08-01T15-00-00-pcx-lower.jsonl'),
+      JSON.stringify({ type: 'session_meta', payload: { id: 'p-cx-lower', cwd: pCwdLower } }) + '\n',
+      pt6 + 1000
+    );
+    writeWithMtime(
+      path.join(pCodexDay, 'rollout-2026-08-01T11-00-00-pcx-root.jsonl'),
+      JSON.stringify({ type: 'session_meta', payload: { id: 'p-cx-root', cwd: '/' } }) + '\n',
+      pt2
+    );
+
+    assert.strictEqual(await sessions.latest('codex', pCwd, 0, posixHome, 'linux'), 'p-cx-main');
+    assert.strictEqual(await sessions.latest('codex', pCwdSlash, 0, posixHome, 'linux'), 'p-cx-main');
+    assert.strictEqual(await sessions.latest('codex', pCwdDotDot, 0, posixHome, 'linux'), 'p-cx-main');
+    assert.strictEqual(await sessions.latest('codex', pCwdLower, 0, posixHome, 'linux'), 'p-cx-lower');
+    assert.strictEqual(await sessions.latest('codex', pCwdRoot, 0, posixHome, 'linux'), 'p-cx-root');
+
+    // --- 6d. Gemini POSIX ---
+    const pGemHash = crypto.createHash('sha256').update(pCwd).digest('hex');
+    const pGemHashLower = crypto.createHash('sha256').update(pCwdLower).digest('hex');
+
+    writeWithMtime(
+      path.join(posixHome, '.gemini', 'tmp', pGemHash, 'chats', 'session-2026-08-01T12-00-gmain.json'),
+      JSON.stringify({
+        sessionId: 'p-gem-main',
+        messages: [{ type: 'user', content: 'POSIX Gemini session' }],
+      }),
+      pt3
+    );
+    writeWithMtime(
+      path.join(posixHome, '.gemini', 'tmp', pGemHashLower, 'chats', 'session-2026-08-01T15-00-glower.json'),
+      JSON.stringify({ sessionId: 'p-gem-lower', messages: [] }),
+      pt6 + 1000
+    );
+    // projects.json slug mapping on POSIX
+    writeWithMtime(
+      path.join(posixHome, '.gemini', 'projects.json'),
+      JSON.stringify({ projects: { [pCwdSlug]: 'slug-dir' } }),
+      pt1
+    );
+    writeWithMtime(
+      path.join(posixHome, '.gemini', 'tmp', 'slug-dir', 'chats', 'session-2026-08-01T11-00-gslug.json'),
+      JSON.stringify({ sessionId: 'p-gem-slug', messages: [] }),
+      pt2
+    );
+    // .project_root marker on POSIX
+    writeWithMtime(
+      path.join(posixHome, '.gemini', 'tmp', 'marker-dir', '.project_root'),
+      pCwdMarker + '\n',
+      pt1
+    );
+    writeWithMtime(
+      path.join(posixHome, '.gemini', 'tmp', 'marker-dir', 'chats', 'session-2026-08-01T11-00-gmark.jsonl'),
+      JSON.stringify({ sessionId: 'p-gem-marker' }) + '\n',
+      pt2
+    );
+
+    assert.strictEqual(await sessions.latest('gemini', pCwd, 0, posixHome, 'linux'), 'p-gem-main');
+    assert.strictEqual(await sessions.latest('gemini', pCwdSlash, 0, posixHome, 'linux'), 'p-gem-main');
+    assert.strictEqual(await sessions.latest('gemini', pCwdLower, 0, posixHome, 'linux'), 'p-gem-lower');
+    assert.strictEqual(await sessions.latest('gemini', pCwdSlug, 0, posixHome, 'linux'), 'p-gem-slug');
+    assert.strictEqual(await sessions.latest('gemini', pCwdSlug.toLowerCase(), 0, posixHome, 'linux'), null);
+    assert.strictEqual(await sessions.latest('gemini', pCwdMarker, 0, posixHome, 'linux'), 'p-gem-marker');
+    assert.strictEqual(await sessions.latest('gemini', pCwdMarker.toLowerCase(), 0, posixHome, 'linux'), null);
+
+    // --- 6e. list() POSIX ---
+    const posixList = await sessions.list(pCwd, 30, posixHome, 'linux');
+    assert.deepStrictEqual(
+      posixList.map((x) => `${x.cli}:${x.id}`),
+      [
+        'agy:p-agy-main',
+        'claude:p-claude-new',
+        'codex:p-cx-main',
+        'gemini:p-gem-main',
+        'claude:p-claude-old',
+      ]
+    );
+    assert.strictEqual(posixList[0].title, 'POSIX Agy session');
+    assert.strictEqual(posixList[1].title, 'POSIX Claude session');
+    assert.strictEqual(posixList[2].title, 'POSIX Codex session');
+    assert.strictEqual(posixList[3].title, 'POSIX Gemini session');
+    assert.strictEqual(posixList[4].title, 'Old POSIX prompt');
 
     console.log('ok');
   } finally {

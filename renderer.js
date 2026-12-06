@@ -151,7 +151,8 @@ async function start(p) {
     p.replaying = true;
     // A fresh conpty clears the screen when the shell starts: push the replayed output into scrollback first,
     // or a short history would be wiped right after being shown.
-    const push = r.fresh ? `\x1b[${p.term.rows};1H` + '\n'.repeat(p.term.rows) : '';
+    // (\x1b[H: on Linux nothing clears, so put the new prompt at the top of the now-empty screen.)
+    const push = r.fresh ? `\x1b[${p.term.rows};1H` + '\n'.repeat(p.term.rows) + '\x1b[H' : '';
     p.term.write(r.buf + push, () => (p.replaying = false));
   }
   p.started = true;

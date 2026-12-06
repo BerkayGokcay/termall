@@ -8,8 +8,13 @@ const explorer = (() => {
   const expanded = new Set(); // full paths of open folders
   let root = null, selected = null, home = '', gen = 0;
 
-  const join = (dir, name) => dir.replace(/[\\/]+$/, '') + '\\' + name;
+  const isWin = p => /^[A-Za-z]:|^\\\\/.test(p); // C:\... or \\server\share
+  const join = (dir, name) => (isWin(dir) ? dir.replace(/[\\/]+$/, '') + '\\' : dir.replace(/\/+$/, '') + '/') + name;
   const parent = p => {
+    if (!isWin(p)) {
+      const q = p.replace(/\/+$/, ''), i = q.lastIndexOf('/');
+      return i <= 0 ? '/' : q.slice(0, i); // /home/u -> /home, /home -> /
+    }
     const q = p.replace(/[\\/]+$/, ''), i = q.lastIndexOf('\\');
     return i < 0 ? p : i === 2 && q[1] === ':' ? q.slice(0, 3) : q.slice(0, i); // C:\Users -> C:\
   };
@@ -18,8 +23,9 @@ const explorer = (() => {
   // Shell-specific `cd`, quoted so spaces, quotes and $ in paths are safe.
   function cdLine(shell, p) {
     if (shell === 'cmd') return `cd /d "${p}"\r`;
-    if (shell === 'bash') return `cd '${p.replace(/'/g, `'\\''`)}'\r`;
-    return `Set-Location -LiteralPath '${p.replace(/'/g, "''")}'\r`;
+    if (shell === 'powershell' || shell === 'pwsh') return `Set-Location -LiteralPath '${p.replace(/'/g, "''")}'\r`;
+    if (shell === 'fish') return `cd '${p.replace(/[\\']/g, '\\$&')}'\r`;
+    return `cd '${p.replace(/'/g, `'\\''`)}'\r`; // bash, zsh, sh (and Git Bash)
   }
   function inFocused(fn) {
     const p = panes.get(focused);

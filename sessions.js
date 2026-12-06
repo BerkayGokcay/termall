@@ -5,29 +5,51 @@ const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { fileURLToPath } = require('url');
 
 const CLIS = ['claude', 'gemini', 'codex', 'agy'];
 const TITLE_MAX_LEN = 80;
 const LIST_HEAD_BYTES = 65536;
 
 /**
- * Normalize a Windows (or POSIX) path for case-insensitive comparison.
+ * Return true if `p` looks like a Windows drive-letter or UNC path.
  */
-function normalizePath(p) {
-  if (!p || typeof p !== 'string') return '';
+function isWindowsPath(p) {
+  if (!p || typeof p !== 'string') return false;
+  return /^[a-zA-Z]:([\\/]|$)/.test(p) || p.startsWith('\\\\');
+}
+
+function stripQuotes(p) {
   let s = p.trim();
-  if (!s) return '';
-  // Strip surrounding quotes if any
   if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
     s = s.slice(1, -1);
   }
-  s = path.win32.normalize(s.replace(/\//g, '\\'));
-  // Strip trailing backslashes except for drive roots like C:\
-  while (s.length > 3 && s.endsWith('\\')) {
+  return s;
+}
+
+/**
+ * Normalize a path for comparison.
+ * Windows paths (drive letter / UNC) or win32 platform: win32 normalization + lowercased.
+ * POSIX paths on non-win32 platforms: posix normalization, case-sensitive, no trailing slash (except "/").
+ */
+function normalizePath(p, platform = process.platform) {
+  if (!p || typeof p !== 'string') return '';
+  let s = stripQuotes(p);
+  if (!s) return '';
+
+  if (isWindowsPath(s) || platform === 'win32') {
+    s = path.win32.normalize(s.replace(/\//g, '\\'));
+    // Strip trailing backslashes except for drive roots like C:\
+    while (s.length > 3 && s.endsWith('\\')) {
+      s = s.slice(0, -1);
+    }
+    return s.toLowerCase();
+  }
+
+  s = path.posix.normalize(s);
+  while (s.length > 1 && s.endsWith('/')) {
     s = s.slice(0, -1);
   }
-  return s.toLowerCase();
+  return s;
 }
 
 /**
@@ -87,10 +109,18 @@ async function safeReaddir(dirPath) {
 // Verified against local claude installation and ~/.claude/projects.
 // ---------------------------------------------------------------------------
 
-function encodeClaudeCwd(cwd) {
-  let s = path.win32.normalize(cwd.replace(/\//g, '\\'));
-  while (s.length > 3 && s.endsWith('\\')) {
-    s = s.slice(0, -1);
+function encodeClaudeCwd(cwd, platform = process.platform) {
+  let s = stripQuotes(cwd);
+  if (isWindowsPath(s) || platform === 'win32') {
+    s = path.win32.normalize(s.replace(/\//g, '\\'));
+    while (s.length > 3 && s.endsWith('\\')) {
+      s = s.slice(0, -1);
+    }
+  } else {
+    s = path.posix.normalize(s);
+    while (s.length > 1 && s.endsWith('/')) {
+      s = s.slice(0, -1);
+    }
   }
   return s.replace(/[^a-zA-Z0-9-]/g, '-');
 }
@@ -148,14 +178,16 @@ function extractClaudeTitle(head) {
   return summaryTitle || firstUserTitle || null;
 }
 
-async function scanClaude(cwd, sinceMs, home) {
+async function scanClaude(cwd, sinceMs, home, platform) {
   const projectsDir = path.join(home, '.claude', 'projects');
   const entries = await safeReaddir(projectsDir);
   if (!entries.length) return [];
 
-  const targetEncoded = encodeClaudeCwd(cwd).toLowerCase();
+  const isWin = isWindowsPath(stripQuotes(cwd)) || platform === 'win32';
+  const targetEncoded = encodeClaudeCwd(cwd, platform);
+  const targetCompare = isWin ? targetEncoded.toLowerCase() : targetEncoded;
   const matchDir = entries.find(
-    (e) => e.isDirectory() && e.name.toLowerCase() === targetEncoded
+    (e) => e.isDirectory() && (isWin ? e.name.toLowerCase() : e.name) === targetCompare
   );
   if (!matchDir) return [];
 
@@ -186,13 +218,13 @@ async function scanClaude(cwd, sinceMs, home) {
   return candidates;
 }
 
-async function latestClaude(cwd, sinceMs, home) {
-  const items = await scanClaude(cwd, sinceMs, home);
+async function latestClaude(cwd, sinceMs, home, platform) {
+  const items = await scanClaude(cwd, sinceMs, home, platform);
   return items.length ? items[0].id : null;
 }
 
-async function listClaude(cwd, limit, home) {
-  const items = (await scanClaude(cwd, 0, home)).slice(0, limit);
+async function listClaude(cwd, limit, home, platform) {
+  const items = (await scanClaude(cwd, 0, home, platform)).slice(0, limit);
   return Promise.all(
     items.map(async (it) => {
       const head = await readHead(it.filePath, LIST_HEAD_BYTES);
@@ -213,25 +245,36 @@ async function listClaude(cwd, limit, home) {
 // Live mtime: conversations/<id>.db and conversations/<id>.db-wal
 // ---------------------------------------------------------------------------
 
-function uriToNormalizedPath(uri) {
+function uriToNormalizedPath(uri, platform = process.platform) {
   if (!uri || typeof uri !== 'string') return '';
-  try {
-    if (uri.startsWith('file://')) {
-      return normalizePath(fileURLToPath(uri));
-    }
-  } catch {
-    // Fallback for malformed file:// URIs
-    const stripped = uri.replace(/^file:\/+/i, '');
+  if (/^file:\/\//i.test(uri)) {
     try {
-      return normalizePath(decodeURIComponent(stripped));
+      const parsed = new URL(uri);
+      let pathname = decodeURIComponent(parsed.pathname);
+      if (parsed.hostname && parsed.hostname.toLowerCase() !== 'localhost') {
+        return normalizePath(`\\\\${parsed.hostname}${pathname}`, platform);
+      }
+      if (/^\/[a-zA-Z]:([\\/]|$)/.test(pathname)) {
+        pathname = pathname.slice(1);
+      }
+      return normalizePath(pathname, platform);
     } catch {
-      return normalizePath(stripped);
+      // Fallback for malformed file:// URIs
+      let stripped = uri.replace(/^file:\/\//i, '');
+      if (/^\/[a-zA-Z]:([\\/]|$)/.test(stripped)) {
+        stripped = stripped.slice(1);
+      }
+      try {
+        return normalizePath(decodeURIComponent(stripped), platform);
+      } catch {
+        return normalizePath(stripped, platform);
+      }
     }
   }
-  return normalizePath(uri);
+  return normalizePath(uri, platform);
 }
 
-async function scanAgy(cwd, sinceMs, home) {
+async function scanAgy(cwd, sinceMs, home, platform) {
   const agyDir = path.join(home, '.gemini', 'antigravity-cli');
   const summaryDbPath = path.join(agyDir, 'conversation_summaries.db');
   if (!(await safeStat(summaryDbPath))) return [];
@@ -243,7 +286,7 @@ async function scanAgy(cwd, sinceMs, home) {
     return [];
   }
 
-  const targetCwd = normalizePath(cwd);
+  const targetCwd = normalizePath(cwd, platform);
   let rows;
   let db;
   try {
@@ -282,7 +325,7 @@ async function scanAgy(cwd, sinceMs, home) {
       }
       if (!Array.isArray(uris)) return;
 
-      const matchesCwd = uris.some((u) => uriToNormalizedPath(u) === targetCwd);
+      const matchesCwd = uris.some((u) => uriToNormalizedPath(u, platform) === targetCwd);
       if (!matchesCwd) return;
 
       const dbFile = path.join(convsDir, `${row.conversation_id}.db`);
@@ -304,13 +347,13 @@ async function scanAgy(cwd, sinceMs, home) {
   return candidates;
 }
 
-async function latestAgy(cwd, sinceMs, home) {
-  const items = await scanAgy(cwd, sinceMs, home);
+async function latestAgy(cwd, sinceMs, home, platform) {
+  const items = await scanAgy(cwd, sinceMs, home, platform);
   return items.length ? items[0].id : null;
 }
 
-async function listAgy(cwd, limit, home) {
-  return (await scanAgy(cwd, 0, home)).slice(0, limit);
+async function listAgy(cwd, limit, home, platform) {
+  return (await scanAgy(cwd, 0, home, platform)).slice(0, limit);
 }
 
 // ---------------------------------------------------------------------------
@@ -361,7 +404,7 @@ function extractCodexTitle(head) {
   return null;
 }
 
-async function scanCodex(cwd, sinceMs, home, limit, withTitle) {
+async function scanCodex(cwd, sinceMs, home, limit, withTitle, platform) {
   // unverified: codex CLI not installed and no ~/.codex/sessions directory on this machine
   const sessionsRoot = path.join(home, '.codex', 'sessions');
   const years = (await safeReaddir(sessionsRoot))
@@ -412,7 +455,7 @@ async function scanCodex(cwd, sinceMs, home, limit, withTitle) {
 
   files.sort((a, b) => b.mtime - a.mtime);
 
-  const targetCwd = normalizePath(cwd);
+  const targetCwd = normalizePath(cwd, platform);
   const results = [];
   const headBytes = withTitle ? LIST_HEAD_BYTES : 8192;
 
@@ -432,7 +475,7 @@ async function scanCodex(cwd, sinceMs, home, limit, withTitle) {
 
     const payload = meta && typeof meta.payload === 'object' ? meta.payload : meta;
     if (!payload || !payload.cwd) continue;
-    if (normalizePath(payload.cwd) !== targetCwd) continue;
+    if (normalizePath(payload.cwd, platform) !== targetCwd) continue;
 
     let id = typeof payload.id === 'string' && payload.id ? payload.id : null;
     if (!id) {
@@ -452,13 +495,13 @@ async function scanCodex(cwd, sinceMs, home, limit, withTitle) {
   return results;
 }
 
-async function latestCodex(cwd, sinceMs, home) {
-  const items = await scanCodex(cwd, sinceMs, home, 1, false);
+async function latestCodex(cwd, sinceMs, home, platform) {
+  const items = await scanCodex(cwd, sinceMs, home, 1, false, platform);
   return items.length ? items[0].id : null;
 }
 
-async function listCodex(cwd, limit, home) {
-  return scanCodex(cwd, 0, home, limit, true);
+async function listCodex(cwd, limit, home, platform) {
+  return scanCodex(cwd, 0, home, limit, true, platform);
 }
 
 // ---------------------------------------------------------------------------
@@ -470,12 +513,13 @@ function sha256Hex(str) {
   return crypto.createHash('sha256').update(str).digest('hex');
 }
 
-async function findGeminiProjectDirs(cwd, home) {
+async function findGeminiProjectDirs(cwd, home, platform) {
   const tmpDir = path.join(home, '.gemini', 'tmp');
   const entries = await safeReaddir(tmpDir);
   if (!entries.length) return [];
 
-  const targetCwd = normalizePath(cwd);
+  const isWin = isWindowsPath(stripQuotes(cwd)) || platform === 'win32';
+  const targetCwd = normalizePath(cwd, platform);
   const dirs = new Set();
 
   // 1. Check ~/.gemini/projects.json slug registry (newer Gemini CLI)
@@ -487,7 +531,7 @@ async function findGeminiProjectDirs(cwd, home) {
       const map = parsed && typeof parsed.projects === 'object' ? parsed.projects : parsed;
       if (map && typeof map === 'object') {
         for (const [k, v] of Object.entries(map)) {
-          if (typeof v === 'string' && normalizePath(k) === targetCwd) {
+          if (typeof v === 'string' && normalizePath(k, platform) === targetCwd) {
             dirs.add(path.join(tmpDir, v));
           }
         }
@@ -495,17 +539,23 @@ async function findGeminiProjectDirs(cwd, home) {
     } catch {}
   }
 
-  // 2. Check legacy SHA-256 hash directory names (raw, normalized, canonical on-disk casing, and lowercased)
-  const normalizedWin = path.win32.normalize(cwd.replace(/\//g, '\\')).replace(/\\+$/, (m, off) => (off <= 2 ? m : ''));
+  // 2. Check legacy SHA-256 hash directory names
   const candidateHashes = new Set([
     sha256Hex(cwd),
-    sha256Hex(normalizedWin),
     sha256Hex(targetCwd),
   ]);
-  try {
-    const realCwd = await fsp.realpath.native(cwd);
-    if (realCwd) candidateHashes.add(sha256Hex(realCwd));
-  } catch {}
+  if (isWin) {
+    const normalizedWin = path.win32
+      .normalize(stripQuotes(cwd).replace(/\//g, '\\'))
+      .replace(/\\+$/, (m, off) => (off <= 2 ? m : ''));
+    candidateHashes.add(sha256Hex(normalizedWin));
+  }
+  if (platform === process.platform) {
+    try {
+      const realCwd = await fsp.realpath.native(cwd);
+      if (realCwd) candidateHashes.add(sha256Hex(realCwd));
+    } catch {}
+  }
 
   for (const e of entries) {
     if (!e.isDirectory()) continue;
@@ -516,7 +566,7 @@ async function findGeminiProjectDirs(cwd, home) {
     }
     // 3. Check .project_root marker file inside each tmp/<dir>
     const rootMarker = await readHead(path.join(subPath, '.project_root'), 1024);
-    if (rootMarker && normalizePath(rootMarker) === targetCwd) {
+    if (rootMarker && normalizePath(rootMarker, platform) === targetCwd) {
       dirs.add(subPath);
     }
   }
@@ -581,9 +631,9 @@ function extractGeminiTitle(head, isJsonl) {
   }
 }
 
-async function scanGemini(cwd, sinceMs, home, limit, withTitle) {
+async function scanGemini(cwd, sinceMs, home, limit, withTitle, platform) {
   // unverified: gemini CLI not installed and no ~/.gemini/tmp directory on this machine
-  const projectDirs = await findGeminiProjectDirs(cwd, home);
+  const projectDirs = await findGeminiProjectDirs(cwd, home, platform);
   if (!projectDirs.length) return [];
 
   const files = [];
@@ -638,35 +688,36 @@ async function scanGemini(cwd, sinceMs, home, limit, withTitle) {
   return results;
 }
 
-async function latestGemini(cwd, sinceMs, home) {
-  const items = await scanGemini(cwd, sinceMs, home, 1, false);
+async function latestGemini(cwd, sinceMs, home, platform) {
+  const items = await scanGemini(cwd, sinceMs, home, 1, false, platform);
   return items.length ? items[0].id : null;
 }
 
-async function listGemini(cwd, limit, home) {
-  return scanGemini(cwd, 0, home, limit, true);
+async function listGemini(cwd, limit, home, platform) {
+  return scanGemini(cwd, 0, home, limit, true, platform);
 }
 
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
-async function latest(cli, cwd, sinceMs, home = os.homedir()) {
+async function latest(cli, cwd, sinceMs, home = os.homedir(), platform = process.platform) {
   try {
     if (!cli || typeof cli !== 'string') return null;
     if (!cwd || typeof cwd !== 'string') return null;
     const since = typeof sinceMs === 'number' && Number.isFinite(sinceMs) ? sinceMs : 0;
     const homeDir = home || os.homedir();
+    const plat = platform || process.platform;
 
     switch (cli) {
       case 'claude':
-        return await latestClaude(cwd, since, homeDir);
+        return await latestClaude(cwd, since, homeDir, plat);
       case 'agy':
-        return await latestAgy(cwd, since, homeDir);
+        return await latestAgy(cwd, since, homeDir, plat);
       case 'codex':
-        return await latestCodex(cwd, since, homeDir);
+        return await latestCodex(cwd, since, homeDir, plat);
       case 'gemini':
-        return await latestGemini(cwd, since, homeDir);
+        return await latestGemini(cwd, since, homeDir, plat);
       default:
         return null;
     }
@@ -675,18 +726,19 @@ async function latest(cli, cwd, sinceMs, home = os.homedir()) {
   }
 }
 
-async function list(cwd, limit = 30, home = os.homedir()) {
+async function list(cwd, limit = 30, home = os.homedir(), platform = process.platform) {
   try {
     if (!cwd || typeof cwd !== 'string') return [];
     const lim = typeof limit === 'number' && Number.isFinite(limit) ? Math.floor(limit) : 30;
     if (lim <= 0) return [];
     const homeDir = home || os.homedir();
+    const plat = platform || process.platform;
 
     const perCli = await Promise.all([
-      listClaude(cwd, lim, homeDir).catch(() => []),
-      listGemini(cwd, lim, homeDir).catch(() => []),
-      listCodex(cwd, lim, homeDir).catch(() => []),
-      listAgy(cwd, lim, homeDir).catch(() => []),
+      listClaude(cwd, lim, homeDir, plat).catch(() => []),
+      listGemini(cwd, lim, homeDir, plat).catch(() => []),
+      listCodex(cwd, lim, homeDir, plat).catch(() => []),
+      listAgy(cwd, lim, homeDir, plat).catch(() => []),
     ]);
 
     return perCli

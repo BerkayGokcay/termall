@@ -1,13 +1,15 @@
 {
   "name": "terminal-app",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Hafif terminal çoklayıcı: sekmeler, bölmeler, oturum geri yükleme",
+  "homepage": "https://github.com/BerkayGokcay/terminal-app",
+  "author": "BerkayGokcay <BerkayGokcay@users.noreply.github.com>",
   "main": "main.js",
   "scripts": {
     "postinstall": "install-electron",
     "start": "electron .",
     "test": "node test.js && node sessions.test.js",
-    "dist": "electron-builder --win"
+    "dist": "electron-builder --publish never"
   },
   "type": "commonjs",
   "build": {
@@ -42,6 +44,22 @@
         "nsis",
         "portable"
       ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Terminal"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "executableName": "terminal-app",
+      "category": "System;TerminalEmulator",
+      "synopsis": "Hafif terminal çoklayıcı"
     }
   },
   "dependencies": {

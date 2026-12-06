@@ -1,31 +1,36 @@
 # Terminal
 
-Windows için hafif Electron tabanlı terminal çoklayıcı (Electron + xterm.js + node-pty). Sekmeler, bölünmüş paneller ve oturum geri yükleme desteği sunar.
+Windows ve Linux için hafif terminal çoklayıcı (Electron + xterm.js + node-pty). Kategorili sekmeler, bölünmüş
+paneller, çökme/yeniden başlatma sonrası oturum geri yükleme ve AI CLI (Claude Code, Gemini CLI, Codex,
+Antigravity) oturum takibi.
 
-## Kurulum ve Çalıştırma
+## Kurulum
+
+[Releases](https://github.com/BerkayGokcay/terminal-app/releases) sayfasından indir:
+
+| Sistem | Dosya | |
+| --- | --- | --- |
+| Windows | `Terminal Setup x.y.z.exe` | Çift tıkla; kurulur, masaüstü ve Başlat menüsü kısayolu oluşur |
+| Windows (kurulumsuz) | `Terminal x.y.z.exe` | Taşınabilir; doğrudan çalışır |
+| Linux | `Terminal-x.y.z.AppImage` | `chmod +x Terminal-*.AppImage && ./Terminal-*.AppImage` |
+| Debian / Ubuntu | `terminal-app_x.y.z_amd64.deb` | `sudo apt install ./terminal-app_*.deb` |
+
+Windows imzasız olduğu için ilk açılışta SmartScreen "Yine de çalıştır" diyebilir.
+
+**Shell'ler:** Windows'ta PowerShell 7 / Windows PowerShell / cmd / Git Bash; Linux'ta varsayılan shell'in
+(`$SHELL`) ile bash, zsh, fish. Klasör takibi ve son komut PowerShell, bash, zsh ve fish'te çalışır (cmd'de yalnızca klasör).
+
+## Geliştirme
 
 ```bash
-npm install
-npm start
-```
-
-> Not: `npm install`, `postinstall` betiği üzerinden Electron ikili dosyalarını (`install-electron`) otomatik olarak indirir.
-
-### Test
-
-```bash
+npm install     # Electron'u da indirir
+npm start       # kaynaktan çalıştır
 npm test
+npm run dist    # bulunduğun sistem için kurulum dosyaları → dist/
 ```
 
-### Paketleme (Windows Kurulum ve Taşınabilir Sürüm)
-
-```bash
-npm run dist
-```
-
-Çıktılar `dist/` klasöründe oluşturulur:
-- **NSIS kurulum dosyası:** `dist/Terminal Setup 0.1.0.exe`
-- **Taşınabilir (portable) sürüm:** `dist/Terminal 0.1.0.exe`
+Yeni sürüm: `package.json` sürümünü artır, `git tag vX.Y.Z && git push --tags`. GitHub Actions Windows ve Linux
+paketlerini derleyip Release'e ekler.
 
 ## Kısayollar ve Kullanım
 
@@ -53,7 +58,7 @@ npm run dist
 | Panel başlığını sürükle → başka panelin ortasına bırak | İki panelin yerini değiştir |
 | Panel başlığını sürükle → bir sekmeye / `+` düğmesine bırak | Paneli o sekmeye / yeni bir sekmeye taşı |
 | Bölücü çizgiyi sürükle | Panel boyutunu ayarla |
-| `≡` menüsü | Kabuk (shell) seçici ve **"Windows açılışında başlat"** ayarı |
+| `≡` menüsü | Kabuk (shell) seçici ve **"açılışta başlat"** ayarı |
 
 ## Sekmeler ve Kategoriler
 
@@ -66,7 +71,7 @@ Panel başlığında klasör, **git dalı** (`⎇ main`), son komut ve AI rozeti
 bildirirse (ör. Claude Code) panel başlığında ve Windows görev çubuğunda ilerleme çubuğu çıkar. Çalışan bir AI
 panelini kapatırken onay istenir.
 
-**Snippet'ler:** `%APPDATA%\terminal-app\snippets.json` dosyasına `[{"name": "Test", "text": "npm test"}]`
+**Snippet'ler:** `%APPDATA%\terminal-app\snippets.json` (Linux: `~/.config/terminal-app/snippets.json`) dosyasına `[{"name": "Test", "text": "npm test"}]`
 biçiminde ekle; komut paletinden seçince odaktaki panele yapıştırılır (Enter'a basılmaz).
 
 ## Son Komut ve AI Oturumları
@@ -105,6 +110,6 @@ Tüm renkler, terminal paleti, font ve ikonlar `theme.js` dosyasında; arayüz s
 
 ## Oturum Geri Yükleme
 
-- Sekme/bölme yerleşimi, her panelin son çalışma dizini ve son ~200.000 karakterlik terminal çıktısı `%APPDATA%\terminal-app\session.json` dosyasına `.bak` yedeğiyle atomik olarak kaydedilir.
+- Sekme/bölme yerleşimi, her panelin son çalışma dizini ve son ~200.000 karakterlik terminal çıktısı `%APPDATA%\terminal-app\session.json` (Linux: `~/.config/terminal-app/session.json`) dosyasına `.bak` yedeğiyle atomik olarak kaydedilir.
 - Uygulama yeniden açıldığında kabuklar (shell) en son bulundukları klasörde yeniden başlatılır ve önceki çıktı geri yüklenir.
 - Bilgisayar yeniden başlatıldığında veya uygulama kapandığında arka planda çalışan işlemlerin kendisi hayatta kalamaz; yalnızca yerleşim, klasör konumu ve terminal çıktısı korunur.

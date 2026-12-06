@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f1117"/>
+      <stop offset="100%" stop-color="#1b202d"/>
+    </linearGradient>
+    <linearGradient id="pane" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#181e2c"/>
+      <stop offset="100%" stop-color="#131824"/>
+    </linearGradient>
+    <linearGradient id="accentBlue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#76b0ff"/>
+      <stop offset="100%" stop-color="#5b9cf6"/>
+    </linearGradient>
+    <linearGradient id="accentGreen" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#7ad892"/>
+      <stop offset="100%" stop-color="#5ec97b"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded-square dark tile -->
+  <rect x="20" y="20" width="472" height="472" rx="108" fill="url(#bg)"/>
+  <rect x="23" y="23" width="466" height="466" rx="105" fill="none" stroke="#2f3a52" stroke-width="6"/>
+
+  <!-- Main terminal pane (left) -->
+  <rect x="64" y="76" width="268" height="360" rx="34" fill="url(#pane)" stroke="#283247" stroke-width="5"/>
+
+  <!-- Split panes (right) -->
+  <rect x="352" y="76" width="96" height="168" rx="26" fill="url(#pane)" stroke="#5b9cf6" stroke-opacity="0.45" stroke-width="5"/>
+  <rect x="374" y="110" width="52" height="16" rx="8" fill="#5b9cf6" fill-opacity="0.85"/>
+  <rect x="374" y="142" width="36" height="12" rx="6" fill="#5b9cf6" fill-opacity="0.35"/>
+
+  <rect x="352" y="264" width="96" height="172" rx="26" fill="url(#pane)" stroke="#7ad892" stroke-opacity="0.45" stroke-width="5"/>
+  <rect x="374" y="298" width="52" height="16" rx="8" fill="#7ad892" fill-opacity="0.85"/>
+  <rect x="374" y="330" width="38" height="12" rx="6" fill="#7ad892" fill-opacity="0.35"/>
+
+  <!-- Bold ">_" prompt in main pane -->
+  <path d="M 114 192 L 194 256 L 114 320" fill="none" stroke="url(#accentBlue)" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="206" y="302" width="84" height="30" rx="13" fill="url(#accentGreen)"/>
+</svg>
