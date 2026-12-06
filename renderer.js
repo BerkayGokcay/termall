@@ -1,0 +1,518 @@
+const $tabs = document.getElementById('tabs');
+const $main = document.getElementById('main');
+const panes = new Map(); // pane id -> { el, term, fit, node, alive, started }
+let layout, shells, defaultShell, focused;
+
+const mkPane = (shell, cwd) => ({ pane: crypto.randomUUID(), shell, cwd });
+const icon = (name, cls = '') => {
+  const s = document.createElement('span');
+  s.className = ('icon ' + cls).trim();
+  s.innerHTML = theme.icons[name] ?? ''; // static SVG from our own theme.js
+  return s;
+};
+const curTab = () => layout.tabs[layout.active];
+// Sent on every change (it's tiny); main debounces the disk write and flushes on close.
+const persist = () => api.setLayout(layout);
+
+const $drop = document.getElementById('drop');
+let dragId = null; // pane being dragged by its header
+
+const ro = new ResizeObserver(entries => {
+  for (const e of entries) {
+    const p = e.target._pane;
+    if (!p?.term.element || !e.contentRect.width) continue; // hidden tab
+    p.fit.fit();
+    p.term.refresh(0, p.term.rows - 1);
+  }
+});
+
+function getPane(node) {
+  const id = node.pane;
+  let p = panes.get(id);
+  if (p) { p.node = node; return p; }
+  const el = document.createElement('div');
+  el.className = 'pane';
+  const head = document.createElement('div');
+  head.className = 'head';
+  head.draggable = true;
+  const title = document.createElement('span');
+  const cmd = document.createElement('span'); // last command run in this pane
+  cmd.className = 'cmd';
+  const ai = document.createElement('span'); // AI CLI badge: name · session id
+  ai.className = 'ai';
+  ai.onclick = e => { e.stopPropagation(); if (p.node.ai?.id) navigator.clipboard.writeText(p.node.ai.id); };
+  const x = icon('close', 'x');
+  x.onclick = () => closePane(id);
+  head.append(title, cmd, ai, x);
+  const body = document.createElement('div'); // xterm's parent: FitAddon measures this, so no header inside
+  body.className = 'body';
+  el.append(head, body);
+
+  head.onclick = () => setFocus(id);
+  head.ondblclick = () => toggleMax(id);
+  head.ondragstart = e => { dragId = id; e.dataTransfer.effectAllowed = 'move'; };
+  head.ondragend = () => { dragId = null; $drop.style.display = 'none'; };
+  el.ondragover = e => {
+    if (e.dataTransfer.types.includes('text/x-path')) return e.preventDefault(); // file from the explorer
+    if (!dragId || dragId === id) return;
+    e.preventDefault();
+    showDrop(el, dropSide(e, el));
+  };
+  el.ondrop = e => {
+    e.preventDefault();
+    const file = e.dataTransfer.getData('text/x-path');
+    if (file) { term.paste(`"${file}" `); return setFocus(id); }
+    const tab = curTab();
+    tab.root = tree.move(tab.root, dragId, id, dropSide(e, el));
+    focused = dragId;
+    render();
+  };
+
+  const term = new Terminal({
+    fontFamily: theme.font.family, fontSize: layout.fontSize || theme.font.size, scrollback: 10000, theme: theme.xterm,
+    allowProposedApi: true, // search match highlighting + "3/17" counter (addons.js)
+  });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  addons.attach(term, el);
+  p = { el, body, title, cmd, ai, term, fit, node, alive: false, started: false };
+  body._pane = p;
+  panes.set(id, p);
+  ro.observe(body);
+  setTitle(p);
+
+  term.onData(d => (p.alive ? api.write(id, d) : d === '\r' && start(p)));
+  term.onResize(({ cols, rows }) => p.alive && api.resize(id, cols, rows));
+  // Replayed history (p.replaying) contains old OSCs: swallow them, they describe a dead shell.
+  term.onBell(() => notify(p, 'Zil çaldı'));
+  // OSC 777;notify;title;body (and plain OSC 9;msg below): desktop-notification requests from CLIs.
+  term.parser.registerOscHandler(777, data => {
+    const [kind, t, b] = data.split(';');
+    if (kind === 'notify' && !p.replaying) notify(p, b || t);
+    return true;
+  });
+  term.parser.registerOscHandler(9, data => {
+    if (p.replaying) return true;
+    if (!data.startsWith('9;')) { notify(p, data); return true; }
+    p.node.cwd = data.slice(2).replace(/^"|"$/g, '');
+    // A prompt means the previous command ended — unless it's the first prompt of a restored AI pane.
+    if (p.resume) { api.write(id, p.resume + '\r'); p.resume = null; }
+    else if (p.node.ai?.running) { p.node.ai.running = false; notify(p, `${p.node.ai.cli} kapandı`); }
+    setTitle(p);
+    if (focused === id) explorer.follow(p.node.cwd);
+    renderTabs();
+    persist();
+    return true;
+  });
+  term.parser.registerOscHandler(7701, data => {
+    if (p.replaying) return true;
+    const line = new TextDecoder().decode(Uint8Array.from(atob(data), c => c.charCodeAt(0))).trim();
+    const cli = aiCli(line), prev = p.node.ai;
+    p.node.lastCmd = line;
+    if (cli) {
+      // `claude --resume <id>` etc. keeps the known id until polling finds a newer one.
+      const keep = prev?.cli === cli && prev.id && line.includes(prev.id);
+      p.node.ai = { cli, id: keep ? prev.id : null, running: true, since: Date.now() };
+    }
+    setTitle(p);
+    persist();
+    return true;
+  });
+  term.attachCustomKeyEventHandler(onKey);
+  body.addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); e.stopPropagation(); zoom(e.deltaY < 0 ? 1 : -1); } }, { capture: true, passive: false });
+  el.addEventListener('focusin', () => setFocus(id, false));
+  // Right click: copy selection, or paste if nothing is selected (like Windows Terminal).
+  el.addEventListener('contextmenu', async e => {
+    e.preventDefault();
+    if (term.hasSelection()) { await navigator.clipboard.writeText(term.getSelection()); term.clearSelection(); }
+    else term.paste(await navigator.clipboard.readText());
+  });
+  return p;
+}
+
+async function start(p) {
+  p.alive = true; // set before await so a second Enter doesn't spawn twice
+  const ai = p.node.ai;
+  // An AI CLI was still running when the app went down: retype its resume command at the first prompt.
+  const resume = !p.started && ai?.running ? await api.aiResume(ai.cli, ai.id) : null;
+  const r = await api.spawn({ id: p.node.pane, shell: p.node.shell, cwd: p.node.cwd, cols: p.term.cols, rows: p.term.rows });
+  if (r.error) {
+    p.alive = false;
+    p.term.write(`\r\n\x1b[31m${r.error}\x1b[0m\r\n\x1b[90m[yeniden denemek için Enter]\x1b[0m\r\n`);
+    return;
+  }
+  if (r.fresh) p.resume = resume; // reattached after a renderer crash: the CLI is still running
+  if (!p.started && r.buf) {
+    p.replaying = true;
+    p.term.write(r.buf, () => (p.replaying = false));
+  }
+  p.started = true;
+}
+
+const AI_CLIS = ['claude', 'gemini', 'codex', 'agy'];
+const aiCli = line => {
+  const w = (line.split(/\s+/)[0] || '').split(/[\\/]/).pop().toLowerCase().replace(/\.(exe|cmd|ps1|bat)$/, '');
+  return AI_CLIS.includes(w) ? w : null;
+};
+
+// Find the session id of running AI CLIs from their on-disk session stores (sessions.js in main).
+setInterval(async () => {
+  for (const p of panes.values()) {
+    const ai = p.node.ai;
+    if (!ai?.running || !p.alive) continue;
+    const id = await api.aiSession(ai.cli, p.node.cwd, ai.since - 2000);
+    if (id && id !== ai.id && p.node.ai === ai) { ai.id = id; setTitle(p); persist(); }
+  }
+}, 4000);
+
+function destroy(id) {
+  const p = panes.get(id);
+  if (p) { ro.unobserve(p.body); p.term.dispose(); p.el.remove(); panes.delete(id); } // remove: may sit in #park
+  api.kill(id);
+}
+
+// Something in pane p wants the user's eye: mark pane + tab; desktop notification if the window is in the back.
+function notify(p, body) {
+  const id = p.node.pane;
+  if (id === focused && document.hasFocus()) return; // already looking at it
+  if (!p.attention) { p.attention = true; p.el.classList.add('attention'); renderTabs(); }
+  if (!document.hasFocus() && Date.now() - (p.notifiedAt || 0) > 10_000) {
+    p.notifiedAt = Date.now();
+    api.attention(id, paneTitle(p.node) + (p.node.ai ? ` — ${p.node.ai.cli}` : ''), body);
+  }
+}
+
+// AI TUIs animate while working and go quiet when they wait for input: a long burst then 4s silence = done.
+function activity(p) {
+  if (!p.node.ai?.running || p.replaying) return;
+  p.lastOut = Date.now();
+  if (!p.busySince) { p.busySince = p.lastOut; p.ai.classList.add('busy'); }
+  clearTimeout(p.idleTimer);
+  p.idleTimer = setTimeout(() => {
+    const worked = p.lastOut - p.busySince > 3000;
+    p.busySince = 0;
+    p.ai.classList.remove('busy');
+    if (worked && p.node.ai?.running) notify(p, `${p.node.ai.cli} işini bitirdi, girdi bekliyor`);
+  }, 4000);
+}
+
+function zoom(step) {
+  layout.fontSize = step ? Math.min(32, Math.max(8, (layout.fontSize || theme.font.size) + step)) : theme.font.size;
+  for (const p of panes.values()) {
+    p.term.options.fontSize = layout.fontSize;
+    if (p.term.element && p.body.isConnected) p.fit.fit();
+  }
+  persist();
+}
+
+// Alt+Arrow: focus the nearest pane in that direction (by pane centers, favouring the same row/column).
+function focusDir(dx, dy) {
+  const c = panes.get(focused)?.el.getBoundingClientRect();
+  if (!c) return;
+  let best = null, bestD = Infinity;
+  for (const id of tree.ids(curTab().root)) {
+    const r = panes.get(id)?.el.getBoundingClientRect();
+    if (id === focused || !r) continue;
+    const x = r.left + r.width / 2 - (c.left + c.width / 2), y = r.top + r.height / 2 - (c.top + c.height / 2);
+    if (dx ? Math.sign(x) !== dx : Math.sign(y) !== dy) continue;
+    const d = dx ? Math.abs(x) + 2 * Math.abs(y) : Math.abs(y) + 2 * Math.abs(x);
+    if (d < bestD) { bestD = d; best = id; }
+  }
+  if (best) setFocus(best);
+}
+
+function toggleMax(id = focused) {
+  const p = panes.get(id);
+  if (!p) return;
+  const on = !p.el.classList.contains('max');
+  for (const q of panes.values()) q.el.classList.remove('max');
+  p.el.classList.toggle('max', on);
+  p.term.focus();
+}
+
+// Background tabs: start panes whose AI CLI was running, so they resume right away instead of when opened.
+function warmAiPanes() {
+  const r = $main.getBoundingClientRect();
+  const $park = document.getElementById('park');
+  Object.assign($park.style, { width: r.width + 'px', height: r.height + 'px' });
+  layout.tabs.forEach((t, i) => {
+    if (i === layout.active) return;
+    for (const id of tree.ids(t.root)) {
+      const n = tree.find(t.root, id);
+      if (!n.ai?.running) continue;
+      const p = getPane(n);
+      $park.append(p.el); // xterm needs a laid-out parent to measure; render() moves it when the tab is shown
+      p.term.open(p.body);
+      p.fit.fit();
+      start(p);
+    }
+  });
+}
+
+function setFocus(id, focusTerm = true) {
+  focused = id;
+  for (const [k, q] of panes) {
+    q.el.classList.toggle('focused', k === id);
+    if (k !== id) q.el.classList.remove('max'); // moving focus away un-maximizes
+  }
+  const p = panes.get(id);
+  if (p?.attention) { p.attention = false; p.el.classList.remove('attention'); renderTabs(); }
+  if (p) explorer.follow(p.node.cwd);
+  if (focusTerm) p?.term.focus();
+}
+
+// --- rendering ------------------------------------------------------------
+function build(node) {
+  if (node.pane) {
+    const p = getPane(node);
+    p.el.style.flex = '';
+    return p.el;
+  }
+  const box = document.createElement('div');
+  box.className = 'split ' + node.dir;
+  const a = build(node.a), b = build(node.b), bar = document.createElement('div');
+  bar.className = 'divider';
+  const size = () => { a.style.flex = `${node.ratio} 1 0`; b.style.flex = `${1 - node.ratio} 1 0`; };
+  size();
+  bar.onmousedown = e => {
+    e.preventDefault();
+    const r = box.getBoundingClientRect();
+    const move = ev => {
+      const f = node.dir === 'row' ? (ev.clientX - r.left) / r.width : (ev.clientY - r.top) / r.height;
+      node.ratio = Math.min(0.9, Math.max(0.1, f));
+      size();
+    };
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); persist(); };
+    addEventListener('mousemove', move);
+    addEventListener('mouseup', up);
+  };
+  box.append(a, bar, b);
+  return box;
+}
+
+function render() {
+  $drop.style.display = 'none'; // the dragged header may be re-parented, so dragend isn't guaranteed
+  const tab = curTab();
+  $main.replaceChildren(build(tab.root));
+  const ids = tree.ids(tab.root);
+  for (const id of ids) {
+    const p = panes.get(id);
+    if (p.term.element) continue;
+    p.term.open(p.body);
+    p.fit.fit();
+    start(p);
+  }
+  renderTabs();
+  setFocus(ids.includes(focused) ? focused : ids[0]);
+  persist();
+}
+
+const paneTitle = n => n.cwd?.split(/[\\/]/).filter(Boolean).pop() || shells[n.shell] || n.shell;
+const tabTitle = t => t.name || paneTitle(tree.first(t.root));
+function setTitle(p) {
+  const n = p.node;
+  p.title.textContent = paneTitle(n);
+  p.title.title = `${shells[n.shell] || n.shell} — ${n.cwd || '~'}\nSürükle: taşı`;
+  p.cmd.textContent = n.lastCmd || '';
+  p.cmd.title = n.lastCmd ? 'Son komut: ' + n.lastCmd : '';
+  p.ai.hidden = !n.ai;
+  if (!n.ai) return;
+  p.ai.textContent = `${n.ai.cli} · ${n.ai.id ? n.ai.id.slice(0, 8) : '…'}`;
+  p.ai.classList.toggle('running', n.ai.running);
+  p.ai.title = `${n.ai.cli} oturumu: ${n.ai.id || 'henüz bulunamadı'}\n` +
+    (n.ai.running ? 'Çalışıyor — uygulama kapanırsa açılışta kaldığı yerden devam eder' : 'Kapandı') +
+    (n.ai.id ? "\nTıkla: ID'yi kopyala" : '');
+}
+
+// Where in el the pointer is: an edge (left/right/top/bottom) or the middle (center = swap).
+function dropSide(e, el) {
+  const r = el.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  if (x > 0.3 && x < 0.7 && y > 0.3 && y < 0.7) return 'center';
+  return [['left', x], ['right', 1 - x], ['top', y], ['bottom', 1 - y]].sort((a, b) => a[1] - b[1])[0][0];
+}
+function showDrop(el, side) {
+  const r = el.getBoundingClientRect();
+  const [l, t, w, h] = { left: [0, 0, .5, 1], right: [.5, 0, .5, 1], top: [0, 0, 1, .5], bottom: [0, .5, 1, .5], center: [0, 0, 1, 1] }[side];
+  Object.assign($drop.style, {
+    display: 'block', left: r.left + l * r.width + 'px', top: r.top + t * r.height + 'px',
+    width: w * r.width + 'px', height: h * r.height + 'px',
+  });
+}
+document.addEventListener('dragover', e => { if (!e.target.closest?.('.pane')) $drop.style.display = 'none'; });
+
+// Drop on a tab: pane joins that tab on the right. i < 0: pane gets a new tab of its own.
+function movePaneToTab(id, i) {
+  const from = curTab(), node = tree.find(from.root, id), rest = tree.remove(from.root, id);
+  if (!node || !rest) return; // a tab's only pane has no header to drag; guard anyway
+  from.root = rest;
+  if (i < 0) i = layout.tabs.push({ root: node }) - 1;
+  else layout.tabs[i].root = { dir: 'row', ratio: 0.5, a: layout.tabs[i].root, b: node };
+  layout.active = i;
+  focused = id;
+  render();
+}
+function tabDropTarget(el, i) {
+  el.ondragover = e => { if (dragId && i !== layout.active) { e.preventDefault(); el.classList.add('droptarget'); } };
+  el.ondragleave = () => el.classList.remove('droptarget');
+  el.ondrop = e => { e.preventDefault(); movePaneToTab(dragId, i); };
+  return el;
+}
+
+function renderTabs() {
+  if (document.activeElement?.isContentEditable) return; // don't clobber a rename in progress
+  const btn = (name, title, fn, cls = '') => {
+    const el = document.createElement('div');
+    Object.assign(el, { className: ('btn ' + cls).trim(), title, onclick: fn });
+    el.append(icon(name));
+    return el;
+  };
+  $tabs.replaceChildren(
+    ...layout.tabs.map((t, i) => {
+      const el = document.createElement('div');
+      el.className = 'tab' + (i === layout.active ? ' active' : '') +
+        (tree.ids(t.root).some(id => panes.get(id)?.attention) ? ' attention' : '');
+      el.onclick = () => { if (i !== layout.active) { layout.active = i; render(); } };
+      const name = document.createElement('span');
+      name.textContent = tabTitle(t);
+      name.title = 'Yeniden adlandırmak için çift tıkla';
+      name.ondblclick = () => { name.contentEditable = true; name.focus(); document.execCommand('selectAll'); };
+      name.onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); name.blur(); } };
+      name.onblur = () => { name.contentEditable = false; t.name = name.textContent.trim(); persist(); renderTabs(); panes.get(focused)?.term.focus(); };
+      const x = icon('close', 'x');
+      x.onclick = e => { e.stopPropagation(); closeTab(i); };
+      el.append(name, x);
+      return tabDropTarget(el, i);
+    }),
+    tabDropTarget(btn('plus', 'Yeni sekme (Ctrl+Shift+T) — paneli buraya bırak: kendi sekmesine taşı', () => cmds.newTab()), -1),
+    btn('sidebar', 'Dosya gezgini (Ctrl+Shift+B)', () => explorer.toggle(), layout.explorer?.open ? 'active' : ''),
+    btn('menu', 'Menü', () => api.menu()),
+  );
+}
+
+// --- commands -------------------------------------------------------------
+function afterClose() {
+  if (!layout.tabs.length) layout.tabs.push({ root: mkPane(defaultShell) });
+  layout.active = Math.min(layout.active, layout.tabs.length - 1);
+  render();
+}
+
+function closeTab(i) {
+  tree.ids(layout.tabs[i].root).forEach(destroy);
+  layout.tabs.splice(i, 1);
+  if (layout.active > i) layout.active--;
+  afterClose();
+}
+
+function closePane(id) {
+  const i = layout.tabs.findIndex(t => tree.find(t.root, id));
+  if (i < 0) return;
+  const root = tree.remove(layout.tabs[i].root, id);
+  if (!root) return closeTab(i);
+  destroy(id);
+  layout.tabs[i].root = root;
+  afterClose();
+}
+
+// Reopen a past AI session: new pane on the right in its folder; start() types the resume command at the first prompt.
+function openAiSession(cli, id, cwd) {
+  const tab = curTab();
+  const src = tree.find(tab.root, focused) || tree.first(tab.root);
+  const n = { ...mkPane(src.shell, cwd), ai: { cli, id, running: true, since: Date.now() } };
+  tab.root = tree.replace(tab.root, src.pane, old => ({ dir: 'row', ratio: 0.5, a: old, b: n }));
+  focused = n.pane;
+  render();
+}
+
+const cmds = {
+  newTab: shell => {
+    layout.tabs.push({ root: mkPane(shell || defaultShell) });
+    layout.active = layout.tabs.length - 1;
+    render();
+  },
+  split: (dir, cwd) => {
+    const tab = curTab();
+    const src = tree.find(tab.root, focused) || tree.first(tab.root);
+    const n = mkPane(src.shell, cwd || src.cwd);
+    tab.root = tree.replace(tab.root, src.pane, old => ({ dir, ratio: 0.5, a: old, b: n }));
+    focused = n.pane;
+    render();
+  },
+  close: () => closePane(focused),
+  focusPane: id => {
+    const i = layout.tabs.findIndex(t => tree.find(t.root, id));
+    if (i < 0) return;
+    layout.active = i;
+    focused = id;
+    render();
+  },
+  next: () => { layout.active = (layout.active + 1) % layout.tabs.length; render(); },
+  prev: () => { layout.active = (layout.active - 1 + layout.tabs.length) % layout.tabs.length; render(); },
+  copy: () => { const t = panes.get(focused)?.term; if (t?.hasSelection()) navigator.clipboard.writeText(t.getSelection()); },
+  paste: () => navigator.clipboard.readText().then(s => panes.get(focused)?.term.paste(s)),
+};
+
+const keys = {
+  'Ctrl+Shift+KeyT': () => cmds.newTab(),
+  'Ctrl+Shift+KeyD': () => cmds.split('row'),
+  'Ctrl+Shift+KeyE': () => cmds.split('col'),
+  'Ctrl+Shift+KeyW': cmds.close,
+  'Ctrl+Shift+KeyB': () => explorer.toggle(),
+  'Alt+ArrowLeft': () => focusDir(-1, 0),
+  'Alt+ArrowRight': () => focusDir(1, 0),
+  'Alt+ArrowUp': () => focusDir(0, -1),
+  'Alt+ArrowDown': () => focusDir(0, 1),
+  'Ctrl+Shift+KeyM': () => toggleMax(),
+  'Ctrl+Shift+KeyF': () => { const p = panes.get(focused); if (p) addons.openSearch(p.term, p.el); },
+  'Ctrl+Tab': cmds.next,
+  'Ctrl+Shift+Tab': cmds.prev,
+  'Ctrl+Shift+KeyC': cmds.copy,
+  'Ctrl+Shift+KeyV': cmds.paste,
+};
+
+// Zoom goes by the printed key (e.key), not position: '+', '-', '0' sit on different keys in TR vs US layouts.
+const zoomKeys = { '+': 1, '=': 1, '-': -1, '0': 0 };
+
+function onKey(e) {
+  if (e.type !== 'keydown') return true;
+  if (e.ctrlKey && !e.altKey && e.key in zoomKeys && (!e.shiftKey || e.key === '+')) {
+    e.preventDefault();
+    zoom(zoomKeys[e.key]);
+    return false;
+  }
+  const f = keys[(e.ctrlKey ? 'Ctrl+' : '') + (e.shiftKey ? 'Shift+' : '') + (e.altKey ? 'Alt+' : '') + e.code];
+  if (!f) return true;
+  e.preventDefault();
+  f();
+  return false;
+}
+// Shortcuts when focus is outside a terminal (xterm's own handler covers the inside).
+document.addEventListener('keydown', e => { if (!e.target.closest?.('.xterm')) onKey(e); });
+
+// --- wiring ---------------------------------------------------------------
+api.on('pty:data', (id, d) => {
+  const p = panes.get(id);
+  if (!p) return;
+  p.term.write(d);
+  activity(p);
+});
+api.on('pty:exit', (id, code) => {
+  const p = panes.get(id);
+  if (!p) return;
+  p.alive = false;
+  if (code === 0) return closePane(id); // user typed `exit`
+  p.term.write(`\r\n\x1b[90m[işlem sonlandı (${code}) — yeniden başlatmak için Enter]\x1b[0m\r\n`);
+});
+api.on('cmd', (name, arg) => cmds[name]?.(arg));
+
+(async () => {
+  const s = await api.getState();
+  shells = s.shells;
+  defaultShell = s.defaultShell;
+  layout = s.layout?.tabs?.length ? s.layout : { tabs: [], active: 0 };
+  if (!layout.tabs.length) layout.tabs.push({ root: mkPane(defaultShell) });
+  layout.active = Math.min(layout.active || 0, layout.tabs.length - 1);
+  explorer.init(s.home);
+  render();
+  warmAiPanes();
+})();

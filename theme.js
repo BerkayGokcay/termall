@@ -1,0 +1,42 @@
+// Single source of the look: used by renderer (xterm + icons) and main (window / title bar colors).
+const theme = {
+  font: { family: "'Cascadia Code', 'Cascadia Mono', Consolas, monospace", size: 14 },
+  window: { background: '#0f1117', titleBar: '#0f1117', symbol: '#94a3b8' },
+  xterm: {
+    background: '#161922',
+    foreground: '#e2e8f0',
+    cursor: '#5b9cf6',
+    cursorAccent: '#161922',
+    selectionBackground: 'rgba(91, 156, 246, 0.30)',
+    black: '#232836',
+    red: '#f07178',
+    green: '#7ad892',
+    yellow: '#e6c373',
+    blue: '#5b9cf6',
+    magenta: '#c592f5',
+    cyan: '#5ccfe6',
+    white: '#cbd5e1',
+    brightBlack: '#68738c',
+    brightRed: '#ff8f96',
+    brightGreen: '#99e6ac',
+    brightYellow: '#f5d88c',
+    brightBlue: '#7db4ff',
+    brightMagenta: '#d8b4ff',
+    brightCyan: '#7ee0f5',
+    brightWhite: '#f1f5f9',
+  },
+  // Lucide-style 16x16 inline SVGs using currentColor; inserted via innerHTML.
+  icons: {
+    plus: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3.25v9.5M3.25 8h9.5"/></svg>',
+    menu: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/></svg>',
+    sidebar: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></svg>',
+    close: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.25 4.25l7.5 7.5M11.75 4.25l-7.5 7.5"/></svg>',
+    folder: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6a1.5 1.5 0 0 1 1.15.54l.6.72c.29.34.71.54 1.15.54h3.5A1.5 1.5 0 0 1 14 6.3v5.2A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/></svg>',
+    folderOpen: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 11.5V4.5A1.5 1.5 0 0 1 3.5 3h2.6a1.5 1.5 0 0 1 1.15.54l.6.72c.29.34.71.54 1.15.54h3A1.5 1.5 0 0 1 14 6.3V7"/><path d="M2.1 11.9 3.4 7.7a1 1 0 0 1 .96-.7h9.72a.8.8 0 0 1 .76 1.04l-1.28 4.2A1.2 1.2 0 0 1 12.4 13H3.2a1.1 1.1 0 0 1-1.1-1.1z"/></svg>',
+    file: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V5.5z"/><path d="M9.5 2v3.5H13"/></svg>',
+    chevron: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.75 10.25 8 6 12.25"/></svg>',
+    up: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12.5v-9M4.25 7.25 8 3.5l3.75 3.75"/></svg>',
+    refresh: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.25 8a5.25 5.25 0 1 1-1.42-3.6"/><path d="M13.25 2.75v2.75H10.5"/></svg>',
+  },
+};
+if (typeof module === 'object') module.exports = theme;

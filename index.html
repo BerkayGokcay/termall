@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:">
+<title>Terminal</title>
+<link rel="stylesheet" href="node_modules/@xterm/xterm/css/xterm.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="addons.css">
+<link rel="stylesheet" href="aisessions.css">
+</head>
+<body>
+<div id="tabs"></div>
+<div id="body">
+  <aside id="explorer" hidden>
+    <div class="ex-head">
+      <span class="ex-title"></span>
+      <button class="ex-btn" data-act="up" title="Üst klasör"></button>
+      <button class="ex-btn" data-act="refresh" title="Yenile"></button>
+    </div>
+    <div class="ex-list"></div>
+    <section id="ai-sessions"></section>
+  </aside>
+  <div id="ex-resize"></div>
+  <div id="main"></div>
+</div>
+<div id="drop"></div>
+<div id="park"></div>
+<script src="node_modules/@xterm/xterm/lib/xterm.js"></script>
+<script src="node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+<script src="node_modules/@xterm/addon-search/lib/addon-search.js"></script>
+<script src="node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
+<script src="theme.js"></script>
+<script src="addons.js"></script>
+<script src="aisessions.js"></script>
+<script src="tree.js"></script>
+<script src="explorer.js"></script>
+<script src="renderer.js"></script>
+</body>
+</html>

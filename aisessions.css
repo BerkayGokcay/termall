@@ -1,0 +1,232 @@
+/* Styles for aisessions.js (outer #ai-sessions layout is owned by style.css) */
+
+.ais-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 8px 0 8px;
+  background: rgba(255, 255, 255, 0.015);
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  box-sizing: border-box;
+  user-select: none;
+}
+.ais-head.ais-collapsed {
+  border-bottom-color: transparent;
+}
+.ais-head:hover {
+  background: var(--bg-hover);
+}
+
+.ais-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  transform: rotate(90deg);
+  transition: transform 140ms ease, color 120ms ease;
+}
+.ais-chevron svg {
+  width: 12px;
+  height: 12px;
+}
+.ais-head.ais-collapsed .ais-chevron {
+  transform: rotate(0deg);
+}
+.ais-head:hover .ais-chevron {
+  color: var(--text-secondary);
+}
+
+.ais-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ais-count {
+  flex: none;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.ais-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-item);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.ais-btn:hover {
+  background: var(--bg-tab-active);
+  color: var(--text-bright);
+}
+.ais-btn:active {
+  transform: scale(0.94);
+}
+.ais-btn .icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.ais-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px;
+}
+.ais-list[hidden] {
+  display: none;
+}
+
+.ais-empty {
+  padding: 12px 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-style: italic;
+  text-align: center;
+}
+
+.ais-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  margin: 1px 0;
+  border-radius: var(--radius-item);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background-color 100ms ease, border-color 100ms ease;
+}
+.ais-row:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-subtle);
+}
+.ais-row.ais-open {
+  background: rgba(91, 156, 246, 0.08);
+  border-color: rgba(91, 156, 246, 0.22);
+}
+.ais-row.ais-open:hover {
+  background: rgba(91, 156, 246, 0.14);
+}
+
+.ais-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ais-cli {
+  flex: none;
+  padding: 0 5px;
+  height: 16px;
+  line-height: 14px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid transparent;
+  box-sizing: border-box;
+}
+.ais-cli-claude {
+  color: #e08a6c;
+  background: rgba(217, 119, 87, 0.14);
+  border-color: rgba(217, 119, 87, 0.28);
+}
+.ais-cli-gemini {
+  color: #70aaf7;
+  background: rgba(91, 156, 246, 0.14);
+  border-color: rgba(91, 156, 246, 0.28);
+}
+.ais-cli-codex {
+  color: #7ad892;
+  background: rgba(122, 216, 146, 0.13);
+  border-color: rgba(122, 216, 146, 0.26);
+}
+.ais-cli-agy {
+  color: #c592f5;
+  background: rgba(197, 146, 245, 0.14);
+  border-color: rgba(197, 146, 245, 0.28);
+}
+
+.ais-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.ais-row:hover .ais-title {
+  color: var(--text-bright);
+}
+.ais-title.ais-untitled {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.ais-badge {
+  flex: none;
+  padding: 0 5px;
+  height: 16px;
+  line-height: 14px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid rgba(91, 156, 246, 0.30);
+  box-sizing: border-box;
+}
+
+.ais-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.ais-id {
+  font-family: 'Cascadia Code', 'Cascadia Mono', Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  transition: color 120ms ease;
+}
+.ais-id.ais-copied {
+  color: var(--accent);
+  font-family: inherit;
+  font-weight: 500;
+}
+
+.ais-time {
+  flex: none;
+  white-space: nowrap;
+  color: var(--text-muted);
+}

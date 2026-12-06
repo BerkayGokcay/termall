@@ -1,0 +1,92 @@
+# Terminal
+
+Windows için hafif Electron tabanlı terminal çoklayıcı (Electron + xterm.js + node-pty). Sekmeler, bölünmüş paneller ve oturum geri yükleme desteği sunar.
+
+## Kurulum ve Çalıştırma
+
+```bash
+npm install
+npm start
+```
+
+> Not: `npm install`, `postinstall` betiği üzerinden Electron ikili dosyalarını (`install-electron`) otomatik olarak indirir.
+
+### Test
+
+```bash
+npm test
+```
+
+### Paketleme (Windows Kurulum ve Taşınabilir Sürüm)
+
+```bash
+npm run dist
+```
+
+Çıktılar `dist/` klasöründe oluşturulur:
+- **NSIS kurulum dosyası:** `dist/Terminal Setup 0.1.0.exe`
+- **Taşınabilir (portable) sürüm:** `dist/Terminal 0.1.0.exe`
+
+## Kısayollar ve Kullanım
+
+| Kısayol / Eylem | Açıklama |
+| --- | --- |
+| `Ctrl+Shift+T` | Yeni sekme aç |
+| `Ctrl+Shift+D` | Sağdan böl (yatay bölme) |
+| `Ctrl+Shift+E` | Alttan böl (dikey bölme) |
+| `Ctrl+Shift+W` | Aktif paneli kapat |
+| `Ctrl+Shift+B` | Dosya gezginini aç/kapat |
+| `Ctrl+Shift+F` | Terminalde ara (Enter / Shift+Enter, `Aa` büyük-küçük harf, `.*` regex, Esc kapat) |
+| `Alt+Ok tuşları` | O yöndeki panele geç |
+| `Ctrl+Shift+M` / panel başlığına çift tık | Paneli sekmede tam ekran yap / geri al |
+| `Ctrl` + `+` / `-` / `0`, `Ctrl+tekerlek` | Yazı boyutu büyüt / küçült / sıfırla |
+| `Ctrl+tık` bağlantıya | Tarayıcıda aç |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Sekmeler arasında geçiş yap |
+| `Ctrl+Shift+C` / `Ctrl+Shift+V` | Kopyala / Yapıştır |
+| Sağ tık | Seçili metin varsa kopyala, yoksa yapıştır |
+| Sekmeye çift tık | Sekmeyi yeniden adlandır |
+| Panel başlığını sürükle → başka panelin kenarına bırak | Paneli o tarafa (sol/sağ/üst/alt) taşı |
+| Panel başlığını sürükle → başka panelin ortasına bırak | İki panelin yerini değiştir |
+| Panel başlığını sürükle → bir sekmeye / `+` düğmesine bırak | Paneli o sekmeye / yeni bir sekmeye taşı |
+| Bölücü çizgiyi sürükle | Panel boyutunu ayarla |
+| `≡` menüsü | Kabuk (shell) seçici ve **"Windows açılışında başlat"** ayarı |
+
+## Son Komut ve AI Oturumları
+
+Her panelin başlığında o panelde çalıştırılan son komut görünür (PowerShell; cmd'de yok).
+
+`claude`, `gemini`, `codex` veya `agy` çalıştırıldığında başlıkta bir rozet çıkar: `claude · 1a2b3c4d`.
+Uygulama oturum ID'sini CLI'nin kendi kayıtlarından bulur (tıklayınca tam ID kopyalanır).
+Rozet AI çalışırken nabız gibi atar. Uygulama veya bilgisayar, CLI açıkken kapanırsa sonraki açılışta o panelde
+otomatik olarak devam komutu yazılır (`claude --resume <id>`, `agy --resume <id>`, `codex resume <id>`,
+`gemini --resume <id>`; ID bulunamadıysa "son oturumdan devam" biçimi). Bu, açık olmayan sekmelerdeki
+AI panelleri için de açılışta hemen yapılır; diğer paneller sekmeleri açılınca başlar.
+
+**AI oturum geçmişi:** Dosya gezgininin altındaki "AI OTURUMLARI" bölümü, odaktaki terminalin klasöründe
+geçmişte açılmış oturumları (en yeni üstte) listeler. Tıkla: yeni panelde kaldığı yerden açılır
+(zaten açıksa o panele gider). Sağ tık: ID'yi kopyala.
+
+**Dikkat göstergesi:** Bakmadığın bir panelde AI işini bitirip girdi beklemeye geçerse, zil çalarsa ya da CLI bir
+bildirim gönderirse panel ve sekmesinde sarı nokta yanar. Pencere arka plandaysa görev çubuğu yanıp söner ve
+Windows bildirimi çıkar; bildirime tıklayınca o panele gider.
+İpucu: Claude Code için `claude config set --global preferredNotifChannel terminal_bell`.
+
+## Dosya Gezgini
+
+Sol kenar çubuğu, odaktaki terminalin klasörünü gösterir ve terminalde `cd` yaptıkça onu takip eder.
+
+- Klasöre tıkla: aç/kapat · çift tıkla: terminal o klasöre geçer (`cd`)
+- Dosyaya çift tıkla: varsayılan uygulamayla açılır
+- Sağ tık: burada terminal aç (sağa böl), `cd`, yolu terminale yapıştır, Windows Gezgini'nde göster, yolu kopyala
+- Bir öğeyi terminale sürükle: yolu tırnak içinde yapıştırır
+- `↑` üst klasör, `⟳` yenile; kenarı sürükleyerek genişliği ayarla
+
+## Görünüm
+
+Tüm renkler, terminal paleti, font ve ikonlar `theme.js` dosyasında; arayüz stilleri `style.css` dosyasında.
+
+## Oturum Geri Yükleme
+
+- Sekme/bölme yerleşimi, her panelin son çalışma dizini ve son ~200.000 karakterlik terminal çıktısı `%APPDATA%\terminal-app\session.json` dosyasına `.bak` yedeğiyle atomik olarak kaydedilir.
+- Uygulama yeniden açıldığında kabuklar (shell) en son bulundukları klasörde yeniden başlatılır ve önceki çıktı geri yüklenir.
+- Bilgisayar yeniden başlatıldığında veya uygulama kapandığında arka planda çalışan işlemlerin kendisi hayatta kalamaz; yalnızca yerleşim, klasör konumu ve terminal çıktısı korunur.

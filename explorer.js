@@ -1,0 +1,141 @@
+// File explorer sidebar: a tree rooted at the focused pane's folder; follows it as you `cd`.
+// Uses renderer.js globals (layout, panes, focused, cmds, persist, renderTabs, icon, api) — only after init().
+// Loaded BEFORE renderer.js: renderer's async startup can run before a later <script> executes.
+const explorer = (() => {
+  const $ex = document.getElementById('explorer');
+  const $list = $ex.querySelector('.ex-list');
+  const $title = $ex.querySelector('.ex-title');
+  const expanded = new Set(); // full paths of open folders
+  let root = null, selected = null, home = '', gen = 0;
+
+  const join = (dir, name) => dir.replace(/[\\/]+$/, '') + '\\' + name;
+  const parent = p => {
+    const q = p.replace(/[\\/]+$/, ''), i = q.lastIndexOf('\\');
+    return i < 0 ? p : i === 2 && q[1] === ':' ? q.slice(0, 3) : q.slice(0, i); // C:\Users -> C:\
+  };
+  const isOpen = () => !!layout.explorer?.open;
+
+  // Shell-specific `cd`, quoted so spaces, quotes and $ in paths are safe.
+  function cdLine(shell, p) {
+    if (shell === 'cmd') return `cd /d "${p}"\r`;
+    if (shell === 'bash') return `cd '${p.replace(/'/g, `'\\''`)}'\r`;
+    return `Set-Location -LiteralPath '${p.replace(/'/g, "''")}'\r`;
+  }
+  function inFocused(fn) {
+    const p = panes.get(focused);
+    if (!p) return;
+    fn(p);
+    p.term.focus();
+  }
+  const cd = dir => inFocused(p => p.alive && api.write(p.node.pane, cdLine(p.node.shell, dir)));
+  const pastePath = path => inFocused(p => p.term.paste(`"${path}" `));
+
+  function row(cls, depth, text) {
+    const el = document.createElement('div');
+    el.className = cls;
+    el.style.setProperty('--depth', depth);
+    if (text) el.textContent = text;
+    return el;
+  }
+
+  async function addDir(into, dir, depth) {
+    const items = await api.listDir(dir);
+    if (items.error || !items.length) {
+      into.push(row('ex-empty', depth, items.error ? `erişilemiyor (${items.error})` : 'boş'));
+      return;
+    }
+    for (const it of items) {
+      const p = join(dir, it.name), open = it.dir && expanded.has(p);
+      const el = row(`ex-item ${it.dir ? 'ex-dir' : 'ex-file'}${open ? ' ex-open' : ''}${p === selected ? ' ex-selected' : ''}`, depth);
+      const name = document.createElement('span');
+      name.className = 'ex-name';
+      name.textContent = it.name;
+      el.append(icon('chevron', 'ex-chevron'), icon(it.dir ? (open ? 'folderOpen' : 'folder') : 'file', 'ex-icon'), name);
+      el.title = p;
+      el.draggable = true; // drop onto a terminal = paste the path
+      el.ondragstart = e => { e.dataTransfer.setData('text/x-path', p); e.dataTransfer.effectAllowed = 'copy'; };
+      el.onclick = () => {
+        select(el, p);
+        if (!it.dir) return;
+        open ? expanded.delete(p) : expanded.add(p);
+        refresh();
+      };
+      el.ondblclick = () => (it.dir ? cd(p) : api.openPath(p));
+      el.oncontextmenu = async e => {
+        e.preventDefault();
+        select(el, p);
+        const act = await api.fsMenu(p, it.dir);
+        if (act === 'split') cmds.split('row', p);
+        else if (act === 'cd') cd(p);
+        else if (act === 'paste') pastePath(p);
+      };
+      into.push(el);
+      if (open) await addDir(into, p, depth + 1);
+    }
+  }
+
+  function select(el, p) {
+    selected = p;
+    $list.querySelector('.ex-selected')?.classList.remove('ex-selected');
+    el.classList.add('ex-selected');
+  }
+
+  async function refresh() {
+    if (!isOpen() || !root) return;
+    const my = ++gen, rows = [];
+    $title.textContent = root.split(/[\\/]/).filter(Boolean).pop() || root;
+    $title.title = root;
+    await addDir(rows, root, 0);
+    if (my === gen) $list.replaceChildren(...rows); // a newer refresh started meanwhile: drop this one
+  }
+
+  function apply() {
+    $ex.hidden = !isOpen();
+    $ex.style.width = layout.explorer.width + 'px';
+    renderTabs();
+    refresh();
+  }
+
+  // Drag the splitter to resize.
+  document.getElementById('ex-resize').onmousedown = e => {
+    e.preventDefault();
+    const left = $ex.getBoundingClientRect().left;
+    const move = ev => {
+      layout.explorer.width = Math.round(Math.min(600, Math.max(160, ev.clientX - left)));
+      $ex.style.width = layout.explorer.width + 'px';
+    };
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); persist(); };
+    addEventListener('mousemove', move);
+    addEventListener('mouseup', up);
+  };
+  $ex.querySelector('[data-act=up]').onclick = () => { root = parent(root); refresh(); };
+  $ex.querySelector('[data-act=refresh]').onclick = () => refresh();
+  // shortcut: no fs.watch; the tree re-reads on window focus, on cd and via the refresh button.
+  addEventListener('focus', () => refresh());
+
+  return {
+    init(homeDir) {
+      home = homeDir;
+      $ex.querySelector('[data-act=up]').append(icon('up'));
+      $ex.querySelector('[data-act=refresh]').append(icon('refresh'));
+      layout.explorer ??= { open: false, width: 260 };
+      root = home;
+      aiSessions.init();
+      aiSessions.follow(root);
+      apply();
+    },
+    follow(cwd) {
+      cwd ||= home;
+      if (cwd === root) return;
+      root = cwd;
+      aiSessions.follow(cwd);
+      refresh();
+    },
+    toggle() {
+      layout.explorer.open = !layout.explorer.open;
+      apply();
+      persist();
+      if (!layout.explorer.open) panes.get(focused)?.term.focus();
+    },
+  };
+})();

@@ -1,0 +1,247 @@
+const { app, BrowserWindow, ipcMain, Menu, Notification, screen, shell, clipboard } = require('electron');
+const pty = require('@lydell/node-pty');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const tree = require('./tree');
+const theme = require('./theme');
+const sessions = require('./sessions');
+
+// Same folder for `npm start` and the packaged exe (whose productName would otherwise make it %APPDATA%\Terminal).
+// TERMINAL_APP_DATA: separate profile (tests) so it never touches the real session.
+app.setPath('userData', process.env.TERMINAL_APP_DATA || path.join(app.getPath('appData'), 'terminal-app'));
+
+// Two instances would spawn the same panes and fight over session.json. The lock is per userData, so set it first.
+if (!app.requestSingleInstanceLock()) app.exit(0);
+
+const DIR = app.getPath('userData');
+const FILE = path.join(DIR, 'session.json');
+const MAX_BUF = 200_000; // chars of output kept per pane (crash reattach + restore after reboot)
+const ptys = new Map(); // pane id -> { p, buf }
+let win, dirty = false, saveTimer;
+let state = load();
+state.history ??= {};
+
+process.on('uncaughtException', e => fs.appendFileSync(path.join(DIR, 'error.log'), `${new Date().toISOString()} ${e.stack}\n`));
+
+function load() {
+  for (const f of [FILE, FILE + '.bak']) {
+    try { return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^﻿/, '')); } catch {} // BOM: hand-edited in Notepad/PS
+  }
+  return {};
+}
+
+function save() {
+  clearTimeout(saveTimer);
+  const history = {};
+  for (const tab of state.layout?.tabs ?? []) for (const id of tree.ids(tab.root)) {
+    const h = ptys.get(id)?.buf ?? state.history[id];
+    if (h) history[id] = h;
+  }
+  state.history = history;
+  if (win && !win.isDestroyed()) Object.assign(state, { bounds: win.getNormalBounds(), maximized: win.isMaximized() });
+  try {
+    // tmp + rename: a crash or power cut mid-write never leaves a half-written session.json
+    fs.writeFileSync(FILE + '.tmp', JSON.stringify(state));
+    if (fs.existsSync(FILE)) fs.copyFileSync(FILE, FILE + '.bak');
+    fs.renameSync(FILE + '.tmp', FILE);
+  } catch (e) {
+    fs.appendFileSync(path.join(DIR, 'error.log'), `${new Date().toISOString()} save: ${e.stack}\n`);
+  }
+}
+const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(save, 500); };
+
+// --- shells ---------------------------------------------------------------
+// Each shell reports its cwd with OSC 9;9 (same as Windows Terminal) so we can reopen panes there.
+const onPath = exe => (process.env.PATH || '').split(';').some(d => d && fs.existsSync(path.join(d, exe)));
+const GIT_BASH = 'C:\\Program Files\\Git\\bin\\bash.exe';
+// Prompt -> OSC 9;9 <cwd> (also means "previous command finished").
+// Enter  -> OSC 7701;<base64 command line> just before it runs, so panes can show it and spot AI CLIs.
+const PS_INIT = Buffer.from(`
+$global:__tp = $function:prompt
+function global:prompt { $p = & $global:__tp; "$([char]27)]9;9;\`"$($executionContext.SessionState.Path.CurrentLocation.ProviderPath)\`"$([char]27)\\" + $p }
+if (Get-Module PSReadLine) {
+  Set-PSReadLineKeyHandler -Key Enter -ScriptBlock {
+    $l = $null; $c = $null
+    [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$l, [ref]$c)
+    if ($l.Trim()) { [Console]::Write("$([char]27)]7701;$([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($l)))$([char]7)") }
+    [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
+  }
+}`, 'utf16le').toString('base64');
+const psArgs = ['-NoLogo', '-NoExit', '-EncodedCommand', PS_INIT];
+const SHELLS = {
+  pwsh: { label: 'PowerShell 7', file: 'pwsh.exe', args: psArgs, ok: onPath('pwsh.exe') },
+  powershell: { label: 'Windows PowerShell', file: 'powershell.exe', args: psArgs, ok: true },
+  cmd: { label: 'Komut İstemi', file: 'cmd.exe', args: [], env: { PROMPT: '$e]9;9;$P$e\\$P$G' }, ok: true },
+  bash: {
+    label: 'Git Bash', file: GIT_BASH, args: ['--login', '-i'], ok: fs.existsSync(GIT_BASH),
+    env: { PROMPT_COMMAND: 'printf "\\e]9;9;%s\\a" "$(cygpath -w "$PWD")"' },
+  },
+};
+const available = Object.keys(SHELLS).filter(k => SHELLS[k].ok);
+
+function spawnShell(shell, cwd, cols, rows) {
+  const s = SHELLS[shell]?.ok ? SHELLS[shell] : SHELLS[available[0]];
+  if (!cwd || !fs.existsSync(cwd)) cwd = os.homedir();
+  return pty.spawn(s.file, s.args, { name: 'xterm-256color', cwd, cols, rows, env: { ...process.env, ...s.env } });
+}
+
+const send = (...args) => win && !win.isDestroyed() && win.webContents.send(...args);
+
+// --- IPC ------------------------------------------------------------------
+ipcMain.handle('state:get', () => ({
+  layout: state.layout,
+  home: os.homedir(),
+  defaultShell: available[0],
+  shells: Object.fromEntries(available.map(id => [id, SHELLS[id].label])),
+}));
+ipcMain.on('state:set', (_e, layout) => { state.layout = layout; saveSoon(); });
+
+// Spawns the pane's shell, or reattaches if it is still running (renderer reloaded after a crash).
+ipcMain.handle('pty:spawn', (_e, { id, shell, cwd, cols, rows }) => {
+  let t = ptys.get(id);
+  if (t) {
+    try { t.p.resize(cols, rows); } catch {}
+    return { buf: t.buf };
+  }
+  let p;
+  try { p = spawnShell(shell, cwd, cols, rows); } catch (e) { return { error: String(e.message || e) }; }
+  const old = state.history[id];
+  t = { p, buf: old ? old + '\r\n\x1b[0m\x1b[90m── önceki oturum ──\x1b[0m\r\n' : '' };
+  ptys.set(id, t);
+  p.onData(d => {
+    t.buf += d;
+    if (t.buf.length > 2 * MAX_BUF) t.buf = t.buf.slice(-MAX_BUF);
+    dirty = true;
+    send('pty:data', id, d);
+  });
+  p.onExit(({ exitCode }) => {
+    if (ptys.get(id) !== t) return; // killed on purpose
+    ptys.delete(id);
+    state.history[id] = t.buf;
+    send('pty:exit', id, exitCode);
+  });
+  return { buf: t.buf, fresh: true };
+});
+ipcMain.on('pty:write', (_e, id, d) => ptys.get(id)?.p.write(d));
+ipcMain.on('pty:resize', (_e, id, cols, rows) => { try { ptys.get(id)?.p.resize(cols, rows); } catch {} });
+ipcMain.on('pty:kill', (_e, id) => {
+  const t = ptys.get(id);
+  ptys.delete(id);
+  delete state.history[id];
+  try { t?.p.kill(); } catch {}
+});
+
+// --- AI CLI sessions (claude / gemini / codex / agy) -------------------------
+ipcMain.handle('ai:session', (_e, cli, cwd, since) => sessions.latest(cli, cwd, since));
+ipcMain.handle('ai:resume', (_e, cli, id) => sessions.resumeCommand(cli, id));
+ipcMain.handle('ai:list', (_e, cwd) => (sessions.list ? sessions.list(cwd) : []));
+
+// A pane wants attention while the window is in the background: flash the taskbar + Windows toast.
+ipcMain.on('attention', (_e, paneId, title, body) => {
+  if (!win || win.isDestroyed() || win.isFocused()) return;
+  win.flashFrame(true);
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title: String(title), body: String(body) });
+  n.on('click', () => { win.show(); win.focus(); send('cmd', 'focusPane', paneId); });
+  n.show();
+});
+
+// --- file explorer ----------------------------------------------------------
+const byName = (a, b) => b.dir - a.dir || a.name.localeCompare(b.name, 'tr', { numeric: true, sensitivity: 'base' });
+ipcMain.handle('fs:list', async (_e, dir) => {
+  try {
+    const ents = await fs.promises.readdir(dir, { withFileTypes: true });
+    const items = await Promise.all(ents.map(async d => {
+      let isDir = d.isDirectory();
+      if (d.isSymbolicLink()) try { isDir = (await fs.promises.stat(path.join(dir, d.name))).isDirectory(); } catch {}
+      return { name: d.name, dir: isDir };
+    }));
+    return items.sort(byName);
+  } catch (e) {
+    return { error: e.code || String(e.message) };
+  }
+});
+ipcMain.handle('fs:open', (_e, p) => shell.openPath(p));
+// Links clicked in terminal output: only web URLs, never file:/ms-*: handlers a malicious output could aim at.
+ipcMain.handle('open:url', (_e, url) => /^https?:\/\//i.test(url) && shell.openExternal(url));
+// Resolves with an action the renderer handles (split / cd / paste), or null.
+ipcMain.handle('fs:menu', (_e, { path: p, dir }) => new Promise(resolve => {
+  const pick = v => () => resolve(v);
+  Menu.buildFromTemplate([
+    ...(dir
+      ? [{ label: 'Burada terminal aç (sağa böl)', click: pick('split') }, { label: 'Bu klasöre geç (cd)', click: pick('cd') }]
+      : [{ label: 'Varsayılan uygulamayla aç', click: () => shell.openPath(p) }]),
+    { label: 'Yolu terminale yapıştır', click: pick('paste') },
+    { type: 'separator' },
+    { label: "Windows Gezgini'nde göster", click: () => shell.showItemInFolder(p) },
+    { label: 'Yolu kopyala', click: () => clipboard.writeText(p) },
+  ]).popup({ window: win, callback: () => setTimeout(() => resolve(null), 50) }); // close may fire before click
+}));
+
+// Unpackaged: launch electron.exe with this folder; packaged: the exe itself.
+const loginOpts = () => (app.isPackaged ? {} : { path: process.execPath, args: [app.getAppPath()] });
+
+ipcMain.on('menu', () => {
+  const cmd = (...a) => () => send('cmd', ...a);
+  const key = accelerator => ({ accelerator, registerAccelerator: false });
+  Menu.buildFromTemplate([
+    ...available.map(id => ({ label: 'Yeni sekme: ' + SHELLS[id].label, click: cmd('newTab', id) })),
+    { type: 'separator' },
+    { label: 'Sağa böl', ...key('Ctrl+Shift+D'), click: cmd('split', 'row') },
+    { label: 'Aşağı böl', ...key('Ctrl+Shift+E'), click: cmd('split', 'col') },
+    { label: 'Paneli kapat', ...key('Ctrl+Shift+W'), click: cmd('close') },
+    { type: 'separator' },
+    {
+      label: 'Windows açılışında başlat', type: 'checkbox',
+      checked: app.getLoginItemSettings(loginOpts()).openAtLogin,
+      click: i => app.setLoginItemSettings({ ...loginOpts(), openAtLogin: i.checked }),
+    },
+    { label: 'Geliştirici araçları', click: () => win.webContents.toggleDevTools() },
+  ]).popup({ window: win });
+});
+
+// --- window ---------------------------------------------------------------
+function createWindow() {
+  const b = state.bounds;
+  // Skip saved bounds if that monitor is gone, otherwise the window opens off-screen.
+  const onScreen = b && screen.getAllDisplays().some(({ workArea: w }) =>
+    b.x < w.x + w.width && b.x + b.width > w.x && b.y < w.y + w.height && b.y + b.height > w.y);
+  win = new BrowserWindow({
+    ...(onScreen ? b : { width: 1100, height: 700 }),
+    backgroundColor: theme.window.background,
+    title: 'Terminal',
+    // Tab bar is the title bar; Windows draws min/max/close over its right end.
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: theme.window.titleBar, symbolColor: theme.window.symbol, height: 36 },
+    webPreferences: { preload: path.join(__dirname, 'preload.js') },
+  });
+  if (state.maximized) win.maximize();
+  win.loadFile('index.html');
+  // Renderer crash: reload it; shells keep running in this process and get reattached.
+  win.webContents.on('render-process-gone', (_e, d) => {
+    fs.appendFileSync(path.join(DIR, 'error.log'), `${new Date().toISOString()} renderer gone: ${d.reason}\n`);
+    if (d.reason !== 'clean-exit') win.reload();
+  });
+  win.on('session-end', save); // Windows shutdown / sign-out
+  win.on('focus', () => win.flashFrame(false));
+  win.on('close', save);
+}
+
+app.on('second-instance', () => {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.focus();
+});
+
+app.whenReady().then(() => {
+  Menu.setApplicationMenu(null); // default menu binds Ctrl+W / Ctrl+R, which shells need
+  app.setAppUserModelId('local.terminal-app'); // Windows groups/attributes toasts by this (matches build.appId)
+  createWindow();
+  setInterval(() => { if (dirty) { dirty = false; save(); } }, 30_000);
+});
+
+app.on('window-all-closed', () => {
+  for (const t of ptys.values()) try { t.p.kill(); } catch {}
+  app.quit();
+});
