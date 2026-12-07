@@ -46,6 +46,20 @@ pub struct Layout {
     pub tabs: Vec<Tab>,
     #[serde(default)]
     pub settings: Settings,
+    #[serde(default)]
+    pub explorer: ExplorerState,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct ExplorerState {
+    pub open: bool,
+    pub width: f32,
+}
+impl Default for ExplorerState {
+    fn default() -> Self {
+        ExplorerState { open: false, width: 260.0 }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

@@ -42,6 +42,10 @@ pub struct Info {
     pub prompt_seq: u64,
     pub cmd_started: Option<std::time::Instant>,
     pub finished_long: Option<(String, u64)>,
+    /// AI CLI running in this pane (claude, gemini, codex, agy): from the command line, until the next prompt.
+    pub ai: Option<String>,
+    /// An AI CLI just exited (the UI turns it into attention).
+    pub ai_exited: Option<String>,
     pub history: Vec<u8>,
 }
 
@@ -192,6 +196,16 @@ impl Drop for Pane {
     }
 }
 
+pub const AI_CLIS: [&str; 4] = ["claude", "gemini", "codex", "agy"];
+
+/// "claude --resume x" / "C:\…\codex.cmd" → Some("claude"/"codex").
+pub fn ai_cli(line: &str) -> Option<String> {
+    let first = line.split_whitespace().next()?;
+    let name = first.rsplit(['/', '\\']).next()?.to_lowercase();
+    let name = [".exe", ".cmd", ".ps1", ".bat"].iter().fold(name, |n, ext| n.strip_suffix(ext).map(str::to_string).unwrap_or(n));
+    AI_CLIS.contains(&name.as_str()).then_some(name)
+}
+
 pub enum Osc {
     Cwd(String),
     Command(String),
@@ -202,6 +216,10 @@ fn apply_osc(i: &mut Info, o: Osc) {
         Osc::Cwd(c) => {
             i.cwd = Some(c);
             i.prompt_seq += 1;
+            if let Some(cli) = i.ai.take() {
+                i.ai_exited = Some(cli);
+                i.cmd_started = None; // reported as "AI exited", not as a long command
+            }
             if let Some(t) = i.cmd_started.take() {
                 let secs = t.elapsed().as_secs();
                 if secs >= LONG_CMD_SECS {
@@ -210,6 +228,7 @@ fn apply_osc(i: &mut Info, o: Osc) {
             }
         }
         Osc::Command(c) => {
+            i.ai = ai_cli(&c);
             i.last_cmd = Some(c);
             i.cmd_started = Some(std::time::Instant::now());
         }
@@ -302,6 +321,20 @@ mod tests {
         assert!(s.feed(b"\x1b]0;title\x07\x1b[31mred\x1b[0m").is_empty());
         // garbage base64 is ignored, not a panic
         assert!(s.feed(b"\x1b]7701;!!!\x07").is_empty());
+    }
+
+    #[test]
+    fn ai_cli_detection() {
+        assert_eq!(ai_cli("claude --resume abc").as_deref(), Some("claude"));
+        assert_eq!(ai_cli(r"C:\tools\Codex.CMD").as_deref(), Some("codex"));
+        assert_eq!(ai_cli("/usr/bin/gemini -p hi").as_deref(), Some("gemini"));
+        assert_eq!(ai_cli("echo claude"), None);
+        let mut i = Info::default();
+        apply_osc(&mut i, Osc::Command("claude".into()));
+        assert_eq!(i.ai.as_deref(), Some("claude"));
+        apply_osc(&mut i, Osc::Cwd("/x".into()));
+        assert!(i.ai.is_none());
+        assert_eq!(i.ai_exited.as_deref(), Some("claude"));
     }
 
     #[test]

@@ -72,14 +72,61 @@ const step = (n, v) => console.log(`  ${n}:`, typeof v === 'string' ? v : JSON.s
     assert.deepStrictEqual(s.tabs[0].panes, [p2, p3]);
     await cmd('key T ctrl+shift'); await sleep(800);
     assert.strictEqual((await state()).tabs.length, 2, 'new category');
+    // explorer: open, shows the focused folder, screenshot
     await cmd(`focus ${p2}`);
+    await cmd('key B ctrl+shift'); await sleep(500);
+    s = await state();
+    assert.strictEqual(s.explorer.open, true);
+    assert.strictEqual(s.explorer.root.toLowerCase(), process.env.TESTDIR.toLowerCase(), 'explorer follows the focused folder');
+    await sleep(1000);
+    const w = (await state()).explorer.width;
+    assert.ok(w >= 240 && w <= 280, 'explorer keeps its width: ' + w);
+    await cmd(`screenshot ${shot}-explorer.png`);
+
+    // palette opens / closes
+    await cmd('key P ctrl+shift'); await sleep(300);
+    assert.strictEqual((await state()).palette, true);
+    await cmd(`screenshot ${shot}-palette.png`);
+    await cmd('key P ctrl+shift'); await sleep(200);
+    assert.strictEqual((await state()).palette, false);
+
+    // an AI CLI running (a fake "claude" that just waits): closing asks first, in-app
+    const fake = process.platform === 'win32' ? 'function claude { Start-Sleep 60 }' : 'claude() { sleep 60; }';
+    await write(p2, fake + String.fromCharCode(13)); await sleep(800);
+    await write(p2, "claude" + String.fromCharCode(13));
+    await until(async () => (await state()).ai[p2] === 'claude', 10000, 'AI detected');
+    const closed0 = (await state()).closed;
+    await cmd('key W ctrl+shift'); await sleep(300);
+    assert.strictEqual((await state()).confirm, 'claude çalışıyor');
+    await cmd(`screenshot ${shot}-confirm.png`);
+    await cmd('set confirm no'); await sleep(200);
+    assert.ok((await state()).tabs[0].panes.includes(p2), 'declined -> stays');
+    await cmd('key W ctrl+shift'); await sleep(300);
+    await cmd('set confirm yes'); await sleep(400);
+    s = await state();
+    assert.ok(!s.tabs[0].panes.includes(p2), 'confirmed -> closed');
+    assert.strictEqual(s.closed, closed0 + 1);
+    // Ctrl+Shift+Z brings it back in its folder, with its output
+    await cmd('key Z ctrl+shift'); await sleep(800);
+    s = await state();
+    assert.strictEqual(s.closed, closed0);
+    const back = s.focused;
+    assert.ok(s.tabs[0].panes.includes(back) && back !== p2);
+    assert.ok((await text(back)).includes('hello') || (await text(back)).includes('claude'), 'output restored');
+    await cmd(`focus ${p3}`);
+    await cmd('key W ctrl+shift'); await sleep(300); // p3: plain shell, no question
+    assert.strictEqual((await state()).confirm, null);
+    const p2b = back;
+    await cmd('key B ctrl+shift'); await sleep(200);
+    await cmd(`focus ${p2b}`);
     await cmd('set theme night'); await sleep(300);
     await cmd(`screenshot ${shot}-night.png`).then(r => assert.strictEqual(r, 'ok'));
     await cmd('set theme light'); await cmd('set settings 1'); await sleep(300);
     await cmd(`screenshot ${shot}-light.png`).then(r => assert.strictEqual(r, 'ok'));
     await cmd('set settings 0'); await cmd('set theme night');
-    await write(p2, 'echo RESTART-MARK\r');
-    await until(async () => (await text(p2)).includes('RESTART-MARK\n'), 10000, 'restart mark');
+    await until(async () => (await state()).panes[p2b].cwd, 15000, 'reopened prompt');
+    await write(p2b, 'echo RESTART-MARK\r');
+    await until(async () => (await text(p2b)).includes('RESTART-MARK\n'), 10000, 'restart mark');
     await cmd('save');
     console.log('phase1 ok');
     await cmd('quit');
@@ -87,7 +134,7 @@ const step = (n, v) => console.log(`  ${n}:`, typeof v === 'string' ? v : JSON.s
     const s = await state();
     step('tabs', s.tabs);
     assert.strictEqual(s.tabs.length, 2);
-    assert.strictEqual(s.tabs[0].panes.length, 2);
+    assert.strictEqual(s.tabs[0].panes.length, 1);
     const p2 = s.tabs[0].panes[0];
     const t = await text(p2);
     assert.ok(t.includes('RESTART-MARK') && t.includes('önceki oturum'), 'scrollback restored');

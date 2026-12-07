@@ -71,6 +71,7 @@ pub struct ViewState<'a> {
 #[derive(Default)]
 pub struct ViewResponse {
     pub clicked: bool,
+    pub dropped: Option<std::path::PathBuf>,
 }
 
 pub fn show(ui: &mut egui::Ui, rect: Rect, pane: &mut Pane, st: &ViewState) -> ViewResponse {
@@ -78,6 +79,9 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, pane: &mut Pane, st: &ViewState) -> V
     let size = grid_size(rect, st.cell);
     pane.resize(size);
     let resp = ui.interact(rect, ui.scope_id().with(("term", rect.min.x as i32, rect.min.y as i32)), Sense::click_and_drag());
+    if let Some(p) = resp.dnd_release_payload::<crate::explorer::DraggedPath>() {
+        out.dropped = Some(p.0.clone());
+    }
     let origin = rect.min;
     let cell = st.cell;
     let to_point = |pos: Pos2, offset: usize| -> (Point, Side) {

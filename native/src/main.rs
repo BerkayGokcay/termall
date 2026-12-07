@@ -1,7 +1,10 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // no console window in release builds
+#![windows_subsystem = "windows"] // never a console window (also in debug builds: tests must not pop up anything)
 
 mod app;
 mod control;
+mod explorer;
+mod palette;
+mod sys;
 mod fonts;
 mod pane;
 mod session;

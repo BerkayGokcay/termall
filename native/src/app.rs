@@ -1,5 +1,7 @@
 //! The window: categories (tabs) in the sidebar, split panes, shortcuts, settings, session save/restore.
 use crate::control::{Cmd, Control};
+use crate::explorer::{self, Explorer};
+use crate::palette::{self, Palette, Sec};
 use crate::pane::{Pane, Size};
 use crate::session::{self, Dir, Layout, Leaf, Node, Session, Tab};
 use crate::shells::{self, Shell};
@@ -37,6 +39,81 @@ pub struct App {
     repaint: Arc<dyn Fn() + Send + Sync>,
     control: Option<Control>,
     seq: u64,
+    explorer: Explorer,
+    palette: Palette,
+    /// Recently closed panes for Ctrl+Shift+Z: tab index, leaf (cwd, shell…), output.
+    closed: Vec<(usize, Leaf, String)>,
+    confirm: Option<Confirm>,
+    window_focused: bool,
+    explorer_drawn: f32,
+}
+
+/// In-app confirmation (no OS dialogs).
+struct Confirm {
+    title: String,
+    message: String,
+    ok: &'static str,
+    then: Then,
+}
+#[derive(Clone)]
+enum Then {
+    ClosePane(String),
+    CloseTab(usize),
+}
+
+/// Everything the app can do from shortcuts, the palette and menus.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum C {
+    NewTab,
+    SplitRow,
+    SplitCol,
+    Close,
+    Zoom,
+    Explorer,
+    Sidebar,
+    Settings,
+    Palette,
+    NextTab,
+    PrevTab,
+    FontUp,
+    FontDown,
+    FontReset,
+    Reopen,
+    Copy,
+    Paste,
+}
+pub const COMMANDS: &[(C, &str, &str)] = &[
+    (C::NewTab, "Yeni kategori", "Ctrl+Shift+T"),
+    (C::SplitRow, "Sağa böl", "Ctrl+Shift+D"),
+    (C::SplitCol, "Aşağı böl", "Ctrl+Shift+E"),
+    (C::Close, "Paneli kapat", "Ctrl+Shift+W"),
+    (C::Reopen, "Kapatılanı geri aç", "Ctrl+Shift+Z"),
+    (C::Zoom, "Paneli tam ekran aç / kapat", "Ctrl+Shift+Enter"),
+    (C::Explorer, "Dosya gezginini aç / kapat", "Ctrl+Shift+B"),
+    (C::Sidebar, "Kenar çubuğunu gizle / göster", "Ctrl+Shift+S"),
+    (C::Palette, "Komut paleti", "Ctrl+Shift+P"),
+    (C::Settings, "Görünüm", "Ctrl+,"),
+    (C::NextTab, "Sonraki kategori", "Ctrl+Tab"),
+    (C::PrevTab, "Önceki kategori", "Ctrl+Shift+Tab"),
+    (C::FontUp, "Yazıyı büyüt", "Ctrl+="),
+    (C::FontDown, "Yazıyı küçült", "Ctrl+-"),
+    (C::FontReset, "Yazı boyutunu sıfırla", "Ctrl+0"),
+    (C::Copy, "Seçimi kopyala", "Ctrl+Shift+C"),
+    (C::Paste, "Yapıştır", "Ctrl+Shift+V"),
+];
+
+#[derive(Clone)]
+enum Pick {
+    Tab(usize),
+    Pane(String),
+    Cmd(C),
+    Snippet(String),
+}
+
+#[derive(serde::Deserialize)]
+struct Snippet {
+    name: String,
+    text: String,
 }
 
 fn folder(cwd: Option<&str>) -> String {
@@ -78,6 +155,12 @@ impl App {
             repaint,
             control,
             seq: 0,
+            explorer: Explorer::new(dirs::home_dir().unwrap_or_default()),
+            palette: Palette::new(),
+            closed: Vec::new(),
+            confirm: None,
+            window_focused: true,
+            explorer_drawn: 0.0,
         };
         if app.layout.tabs.is_empty() {
             let leaf = app.new_leaf(None, None);
@@ -168,8 +251,45 @@ impl App {
         self.set_focus(&id);
     }
 
+    /// Close with a confirmation when an AI CLI is running in it.
+    fn request_close_pane(&mut self, id: &str) {
+        let ai = self.panes.get(id).and_then(|p| p.info.lock().unwrap().ai.clone());
+        match ai {
+            Some(cli) => {
+                self.confirm = Some(Confirm {
+                    title: format!("{cli} çalışıyor"),
+                    message: "Kapatılsın mı?\nCtrl+Shift+Z ile kaldığı yerden geri açabilirsin.".into(),
+                    ok: "Kapat",
+                    then: Then::ClosePane(id.to_string()),
+                })
+            }
+            None => self.close_pane(id),
+        }
+    }
+
+    fn request_close_tab(&mut self, i: usize) {
+        let ais: Vec<String> = self.layout.tabs[i].root.ids().iter().filter_map(|id| self.panes.get(id)?.info.lock().unwrap().ai.clone()).collect();
+        if ais.is_empty() {
+            return self.close_tab(i);
+        }
+        self.confirm = Some(Confirm {
+            title: format!("{} çalışıyor", ais.join(", ")),
+            message: "Kategori kapatılsın mı?\nCtrl+Shift+Z ile terminalleri geri açabilirsin.".into(),
+            ok: "Kapat",
+            then: Then::CloseTab(i),
+        });
+    }
+
     fn close_pane(&mut self, id: &str) {
         let Some(t) = self.tab_of(id) else { return };
+        if let Some(mut leaf) = self.layout.tabs[t].root.find(id).cloned() {
+            let hist = self.panes.get(id).map(|p| p.history_string()).unwrap_or_default();
+            leaf.cwd = self.pane_cwd(id).or(leaf.cwd);
+            self.closed.push((t, leaf, hist));
+            if self.closed.len() > 10 {
+                self.closed.remove(0);
+            }
+        }
         let root = std::mem::replace(&mut self.layout.tabs[t].root, Node::Leaf(Leaf::default()));
         self.panes.remove(id);
         self.attention.remove(id);
@@ -198,6 +318,161 @@ impl App {
     fn close_tab(&mut self, i: usize) {
         for id in self.layout.tabs[i].root.ids() {
             self.close_pane(&id);
+        }
+    }
+
+    /// Ctrl+Shift+Z: the last closed pane comes back (its folder and output) next to the focused pane,
+    /// or as its own category if its category is gone.
+    fn reopen(&mut self) {
+        let Some((t, mut leaf, hist)) = self.closed.pop() else { return };
+        leaf.pane = self.new_id();
+        self.history.insert(leaf.pane.clone(), hist);
+        self.start(&leaf);
+        let id = leaf.pane.clone();
+        let f = self.focused.clone();
+        match self.tab_of(&f).filter(|&ft| ft == t || t >= self.layout.tabs.len()) {
+            Some(ft) if t < self.layout.tabs.len() => {
+                self.layout.tabs[ft].root.split(&f, Dir::Row, leaf);
+            }
+            _ => self.layout.tabs.push(Tab { name: None, root: Node::Leaf(leaf) }),
+        }
+        self.set_focus(&id);
+    }
+
+    fn run(&mut self, ctx: &egui::Context, c: C) {
+        match c {
+            C::NewTab => self.new_tab(None),
+            C::SplitRow => self.split(Dir::Row),
+            C::SplitCol => self.split(Dir::Col),
+            C::Close => self.request_close_pane(&self.focused.clone()),
+            C::Reopen => self.reopen(),
+            C::Zoom => self.zoomed = if self.zoomed.is_some() { None } else { Some(self.focused.clone()) },
+            C::Explorer => self.layout.explorer.open = !self.layout.explorer.open,
+            C::Sidebar => self.sidebar = !self.sidebar,
+            C::Palette => self.palette.toggle(),
+            C::Settings => self.settings_open = !self.settings_open,
+            C::NextTab => self.cycle_tab(1),
+            C::PrevTab => self.cycle_tab(-1),
+            C::FontUp => self.set_font_size(self.layout.settings.font_size + 1.0),
+            C::FontDown => self.set_font_size(self.layout.settings.font_size - 1.0),
+            C::FontReset => self.set_font_size(14.0),
+            C::Copy => {
+                self.copy_selection(ctx);
+            }
+            C::Paste => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
+        }
+    }
+
+    fn snippets(&self) -> Vec<Snippet> {
+        let mut files = vec![self.dir.join("snippets.json")];
+        if let Some(c) = dirs::config_dir() {
+            files.push(c.join("terminal-app").join("snippets.json")); // the Electron version's file
+        }
+        files.iter().find_map(|f| std::fs::read_to_string(f).ok()).and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok()).unwrap_or_default()
+    }
+
+    fn palette_items(&self) -> Vec<palette::Item<Pick>> {
+        let mut v = Vec::new();
+        for (i, tab) in self.layout.tabs.iter().enumerate() {
+            let ids = tab.root.ids();
+            let att = ids.iter().any(|id| self.attention.contains(id));
+            v.push(palette::Item {
+                sec: Sec::Tab,
+                label: self.tab_label(i),
+                sub: if ids.len() > 1 { format!("{} panel", ids.len()) } else { String::new() },
+                key: String::new(),
+                badge: if att { Some(("bekliyor".into(), true)) } else if i == self.layout.active { Some(("aktif".into(), false)) } else { None },
+                action: Some(Pick::Tab(i)),
+            });
+        }
+        let mut panes = Vec::new();
+        for tab in &self.layout.tabs {
+            for id in tab.root.ids() {
+                let leaf = tab.root.find(&id).unwrap();
+                let (cwd, cmd, ai) = self.panes.get(&id).map(|p| { let i = p.info.lock().unwrap(); (i.cwd.clone(), i.last_cmd.clone(), i.ai.clone()) }).unwrap_or_default();
+                let att = self.attention.contains(&id);
+                panes.push((att, palette::Item {
+                    sec: Sec::Pane,
+                    label: leaf.name.clone().unwrap_or_else(|| folder(cwd.as_deref())),
+                    sub: [cmd, ai.as_ref().map(|a| format!("{a} çalışıyor"))].into_iter().flatten().collect::<Vec<_>>().join(" · "),
+                    key: String::new(),
+                    badge: if att { Some(("bekliyor".into(), true)) } else { ai.map(|a| (a, false)) },
+                    action: Some(Pick::Pane(id.clone())),
+                }));
+            }
+        }
+        panes.sort_by_key(|(att, _)| !*att);
+        v.extend(panes.into_iter().map(|p| p.1));
+        for (c, label, key) in COMMANDS {
+            v.push(palette::Item { sec: Sec::Cmd, label: label.to_string(), sub: String::new(), key: key.to_string(), badge: None, action: Some(Pick::Cmd(*c)) });
+        }
+        let snips = self.snippets();
+        if snips.is_empty() {
+            let hint = format!("Snippet ekle: {}", self.dir.join("snippets.json").display());
+            v.push(palette::Item { sec: Sec::Snip, label: hint, sub: String::new(), key: String::new(), badge: None, action: None });
+        }
+        for s in snips {
+            let preview: String = s.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            v.push(palette::Item { sec: Sec::Snip, sub: if preview != s.name { preview } else { String::new() }, label: s.name, key: String::new(), badge: None, action: Some(Pick::Snippet(s.text)) });
+        }
+        v
+    }
+
+    fn tab_label(&self, i: usize) -> String {
+        let tab = &self.layout.tabs[i];
+        tab.name.clone().unwrap_or_else(|| folder(self.pane_cwd(&tab.root.first().pane).as_deref()))
+    }
+
+    fn paste_into_focused(&mut self, text: &str) {
+        let br = self.panes.get(&self.focused).is_some_and(|p| p.term.lock().mode().contains(TermMode::BRACKETED_PASTE));
+        self.type_into_focused(&termview::paste_bytes(text, br));
+    }
+
+    fn quote_path(&self, p: &std::path::Path) -> String {
+        format!("\"{}\" ", p.display())
+    }
+
+    fn confirm_ui(&mut self, ctx: &egui::Context) {
+        let Some(c) = &self.confirm else { return };
+        let t = self.theme().clone();
+        let (title, message, ok, then) = (c.title.clone(), c.message.clone(), c.ok, c.then.clone());
+        let mut answer = None;
+        let (enter, esc) = ctx.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+        if enter {
+            answer = Some(true);
+        } else if esc {
+            answer = Some(false);
+        }
+        let modal = egui::Modal::new(egui::Id::new("confirm")).frame(egui::Frame::NONE.fill(t.bg_sidebar).stroke(Stroke::new(1.0, t.border)).corner_radius(10).inner_margin(18)).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.label(RichText::new(&title).strong().size(15.0).color(t.text_bright));
+            ui.add_space(6.0);
+            for line in message.lines() {
+                ui.label(RichText::new(line).color(t.text_secondary));
+            }
+            ui.add_space(12.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let okb = ui.add(egui::Button::new(RichText::new(ok).color(Color32::WHITE).strong()).fill(t.danger).min_size(Vec2::new(70.0, 28.0)));
+                if okb.clicked() {
+                    answer = Some(true);
+                }
+                if ui.add(egui::Button::new("Vazgeç").min_size(Vec2::new(70.0, 28.0))).clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if modal.should_close() && answer.is_none() {
+            answer = Some(false); // click outside
+        }
+        if let Some(yes) = answer {
+            self.confirm = None;
+            if yes {
+                match then {
+                    Then::ClosePane(id) => self.close_pane(&id),
+                    Then::CloseTab(i) if i < self.layout.tabs.len() => self.close_tab(i),
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -273,26 +548,31 @@ impl App {
     /// App shortcuts; true = handled (not sent to the terminal).
     fn shortcut(&mut self, ctx: &egui::Context, key: Key, m: Modifiers) -> bool {
         let cs = m.ctrl && m.shift && !m.alt;
+        let c1 = m.ctrl && !m.shift && !m.alt;
+        let cmd = match key {
+            Key::T if cs => Some(C::NewTab),
+            Key::D if cs => Some(C::SplitRow),
+            Key::E if cs => Some(C::SplitCol),
+            Key::W if cs => Some(C::Close),
+            Key::Z if cs => Some(C::Reopen),
+            Key::C if cs => Some(C::Copy),
+            Key::V if cs => Some(C::Paste),
+            Key::Enter if cs => Some(C::Zoom),
+            Key::B if cs => Some(C::Explorer),
+            Key::S if cs => Some(C::Sidebar),
+            Key::P if cs => Some(C::Palette),
+            Key::Tab if m.ctrl => Some(if m.shift { C::PrevTab } else { C::NextTab }),
+            Key::Comma if c1 => Some(C::Settings),
+            Key::Equals | Key::Plus if m.ctrl && !m.alt => Some(C::FontUp),
+            Key::Minus if c1 => Some(C::FontDown),
+            Key::Num0 if c1 => Some(C::FontReset),
+            _ => None,
+        };
+        if let Some(c) = cmd {
+            self.run(ctx, c);
+            return true;
+        }
         match key {
-            Key::T if cs => self.new_tab(None),
-            Key::D if cs => self.split(Dir::Row),
-            Key::E if cs => self.split(Dir::Col),
-            Key::W if cs => self.close_pane(&self.focused.clone()),
-            Key::C if cs => {
-                self.copy_selection(ctx);
-            }
-            Key::V if cs => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
-            Key::Enter if cs => {
-                self.zoomed = if self.zoomed.is_some() { None } else { Some(self.focused.clone()) };
-            }
-            Key::B if cs => self.sidebar = !self.sidebar,
-            Key::Tab if m.ctrl => self.cycle_tab(if m.shift { -1 } else { 1 }),
-            Key::Comma if m.ctrl && !m.shift => self.settings_open = !self.settings_open,
-            Key::Equals | Key::Plus if m.ctrl && !m.shift || key == Key::Plus && m.ctrl => {
-                self.set_font_size(self.layout.settings.font_size + 1.0)
-            }
-            Key::Minus if m.ctrl && !m.shift => self.set_font_size(self.layout.settings.font_size - 1.0),
-            Key::Num0 if m.ctrl && !m.shift => self.set_font_size(14.0),
             Key::ArrowLeft if m.alt && !m.ctrl => self.move_focus(-1.0, 0.0),
             Key::ArrowRight if m.alt && !m.ctrl => self.move_focus(1.0, 0.0),
             Key::ArrowUp if m.alt && !m.ctrl => self.move_focus(0.0, -1.0),
@@ -312,7 +592,7 @@ impl App {
     }
 
     fn handle_input(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() {
+        if ctx.egui_wants_keyboard_input() || self.palette.open || self.confirm.is_some() {
             return; // typing into a text field (rename)
         }
         let events = ctx.input(|i| i.events.clone());
@@ -339,10 +619,7 @@ impl App {
                     }
                 }
                 egui::Event::Cut => self.type_into_focused(&[0x18]),
-                egui::Event::Paste(s) => {
-                    let br = self.panes.get(&self.focused).is_some_and(|p| p.term.lock().mode().contains(TermMode::BRACKETED_PASTE));
-                    self.type_into_focused(&termview::paste_bytes(&s, br));
-                }
+                egui::Event::Paste(s) => self.paste_into_focused(&s),
                 _ => {}
             }
         }
@@ -351,10 +628,17 @@ impl App {
     // --- periodic -------------------------------------------------------------
     fn poll_panes(&mut self, ctx: &egui::Context) {
         let window_focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        if window_focused && !self.window_focused {
+            self.explorer.refresh(); // files may have changed while we were in the background
+        }
+        self.window_focused = window_focused;
+        if let Some(cwd) = self.pane_cwd(&self.focused) {
+            self.explorer.follow(&cwd);
+        }
         let mut alert = false;
         for (id, p) in &self.panes {
-            let done = p.info.lock().unwrap().finished_long.take();
-            if done.is_some() && (*id != self.focused || !window_focused) {
+            let (done, ai_exit) = { let mut i = p.info.lock().unwrap(); (i.finished_long.take(), i.ai_exited.take()) };
+            if (done.is_some() || ai_exit.is_some()) && (*id != self.focused || !window_focused) {
                 self.attention.insert(id.clone());
                 alert |= !window_focused;
             }
@@ -413,6 +697,11 @@ impl App {
                     "active": self.layout.active,
                     "focused": self.focused,
                     "zoomed": self.zoomed,
+                    "explorer": { "open": self.layout.explorer.open, "root": self.explorer.root, "width": self.explorer_drawn },
+                    "palette": self.palette.open,
+                    "confirm": self.confirm.as_ref().map(|c| c.title.clone()),
+                    "closed": self.closed.len(),
+                    "ai": self.panes.iter().filter_map(|(id, p)| p.info.lock().unwrap().ai.clone().map(|a| (id.clone(), a))).collect::<HashMap<_, _>>(),
                     "theme": self.layout.settings.theme,
                     "fontSize": self.layout.settings.font_size,
                     "attention": self.attention.iter().collect::<Vec<_>>(),
@@ -453,6 +742,24 @@ impl App {
                         "theme" => self.layout.settings.theme = v,
                         "fontSize" => self.set_font_size(v.parse().unwrap_or(14.0)),
                         "settings" => self.settings_open = v == "1",
+                        "explorerRoot" => {
+                            if let Some(d) = crate::sys::resolve(&v, &self.explorer.root) {
+                                self.explorer.root = d;
+                                self.explorer.refresh();
+                            }
+                        }
+                        "confirm" => {
+                            // answer an open confirmation: "yes" / "no"
+                            if let Some(c) = self.confirm.take() {
+                                if v == "yes" {
+                                    match c.then {
+                                        Then::ClosePane(id) => self.close_pane(&id),
+                                        Then::CloseTab(i) if i < self.layout.tabs.len() => self.close_tab(i),
+                                        _ => {}
+                                    }
+                                }
+                            }
+                        }
                         _ => {}
                     }
                     "ok".into()
@@ -552,7 +859,7 @@ impl App {
                 if resp.clicked() {
                     let over_close = resp.interact_pointer_pos().is_some_and(|q| close.contains(q));
                     let first = ids[0].clone();
-                    action = Some(if over_close { Box::new(move |a| a.close_tab(i)) } else { Box::new(move |a| a.set_focus(&first)) });
+                    action = Some(if over_close { Box::new(move |a| a.request_close_tab(i)) } else { Box::new(move |a| a.set_focus(&first)) });
                 }
                 if resp.double_clicked() {
                     let l = label.clone();
@@ -604,6 +911,12 @@ impl App {
                 ui.add_space(6.0);
                 if ui.button("Görünüm").on_hover_text("Ctrl+,").clicked() {
                     self.settings_open = !self.settings_open;
+                }
+                if ui.selectable_label(self.layout.explorer.open, "Gezgin").on_hover_text("Ctrl+Shift+B").clicked() {
+                    self.layout.explorer.open = !self.layout.explorer.open;
+                }
+                if ui.button("Palet").on_hover_text("Ctrl+Shift+P").clicked() {
+                    self.palette.toggle();
                 }
             });
             ui.horizontal(|ui| {
@@ -706,6 +1019,7 @@ impl App {
         let mut close = None;
         let mut split = None;
         let mut zoom = None;
+        let mut dropped = None;
         for (id, rect) in &leaves {
             let focused = *id == self.focused;
             let leaf = self.layout.tabs[tab].root.find(id).cloned().unwrap_or_default();
@@ -756,6 +1070,9 @@ impl App {
                 if r.clicked {
                     focus_to = Some(id.clone());
                 }
+                if let Some(p) = r.dropped {
+                    dropped = Some((id.clone(), p));
+                }
                 if exited {
                     let p = ui.painter();
                     let msg = Rect::from_center_size(body.center_bottom() - Vec2::new(0.0, 24.0), Vec2::new(300.0, 26.0));
@@ -779,7 +1096,12 @@ impl App {
             self.zoomed = if self.zoomed.is_some() { None } else { Some(id) };
         }
         if let Some(id) = close {
-            self.close_pane(&id);
+            self.request_close_pane(&id);
+        }
+        if let Some((id, path)) = dropped {
+            self.set_focus(&id);
+            let q = self.quote_path(&path);
+            self.paste_into_focused(&q);
         }
     }
 }
@@ -877,10 +1199,71 @@ impl eframe::App for App {
                 .show_separator_line(false)
                 .show_inside(ui, |ui| self.sidebar_ui(ui));
         }
+        if self.layout.explorer.open {
+            let shell_ok = self.panes.get(&self.focused).is_some_and(|p| !p.exited());
+            // Fixed width + our own drag handle: egui's resizable panel grows to its maximum with a scroll area inside.
+            let r = egui::Panel::left("explorer")
+                .resizable(false)
+                .exact_size(self.layout.explorer.width.clamp(160.0, 600.0))
+                .frame(egui::Frame::NONE.fill(t.bg_sidebar).inner_margin(egui::Margin::symmetric(6, 0)))
+                .show_separator_line(false)
+                .show_inside(ui, |ui| self.explorer.ui(ui, &t, shell_ok));
+            let edge = r.response.rect;
+            self.explorer_drawn = edge.width();
+            let handle = Rect::from_min_max(Pos2::new(edge.right() - 3.0, edge.top()), Pos2::new(edge.right() + 3.0, edge.bottom()));
+            let h = ui.interact(handle, ui.scope_id().with("ex-resize"), Sense::drag());
+            if h.hovered() || h.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                ui.painter().rect_filled(handle.shrink2(Vec2::new(1.5, 0.0)), 1.0, t.accent_soft);
+            }
+            if let (true, Some(p)) = (h.dragged(), h.interact_pointer_pos()) {
+                self.layout.explorer.width = (p.x - edge.left()).round().clamp(160.0, 600.0);
+            }
+            for a in r.inner {
+                match a {
+                    explorer::Action::Cd(p) => {
+                        let shell = self.tab_of(&self.focused).and_then(|ti| self.layout.tabs[ti].root.find(&self.focused).map(|l| l.shell.clone())).unwrap_or_default();
+                        let line = crate::sys::cd_line(&shell, &p.display().to_string());
+                        self.type_into_focused(line.as_bytes());
+                    }
+                    explorer::Action::Split(p) => {
+                        let f = self.focused.clone();
+                        if let Some(ti) = self.tab_of(&f) {
+                            let shell = self.layout.tabs[ti].root.find(&f).map(|l| l.shell.clone());
+                            let leaf = self.new_leaf(shell, Some(p.display().to_string()));
+                            self.start(&leaf);
+                            let id = leaf.pane.clone();
+                            self.layout.tabs[ti].root.split(&f, Dir::Row, leaf);
+                            self.set_focus(&id);
+                        }
+                    }
+                    explorer::Action::Paste(p) => {
+                        let q = self.quote_path(&p);
+                        self.paste_into_focused(&q);
+                    }
+                }
+            }
+        }
         egui::CentralPanel::no_frame().frame(egui::Frame::NONE.fill(t.bg_base)).show_inside(ui, |ui| self.panes_ui(ui));
         if self.settings_open {
             self.settings_ui(&ctx);
         }
+        if self.palette.open {
+            let items = self.palette_items();
+            if let Some(p) = self.palette.ui(&ctx, &t, &items) {
+                match p {
+                    Pick::Tab(i) if i < self.layout.tabs.len() => {
+                        let id = self.layout.tabs[i].root.first().pane.clone();
+                        self.set_focus(&id);
+                    }
+                    Pick::Pane(id) => self.set_focus(&id),
+                    Pick::Cmd(c) => self.run(&ctx, c),
+                    Pick::Snippet(s) => self.paste_into_focused(&s),
+                    _ => {}
+                }
+            }
+        }
+        self.confirm_ui(&ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
