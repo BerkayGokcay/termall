@@ -30,7 +30,12 @@ fn main() -> eframe::Result {
         .with_inner_size([1200.0, 760.0])
         .with_min_inner_size([480.0, 300.0]);
     if headless {
-        vp = vp.with_position([-20000.0, -20000.0]).with_taskbar(false).with_active(false);
+        vp = vp.with_taskbar(false).with_active(false);
+        // Windows: off-screen so it never covers anything. Not on X11: it stops redrawing off-screen windows
+        // (tests there run under Xvfb, which is invisible anyway).
+        if cfg!(windows) {
+            vp = vp.with_position([-20000.0, -20000.0]);
+        }
     }
     let options = eframe::NativeOptions {
         viewport: vp,
