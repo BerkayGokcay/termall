@@ -38,5 +38,12 @@ fn main() -> eframe::Result {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
-    eframe::run_native("TermAll", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
+    let r = eframe::run_native("TermAll", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))));
+    if let Err(e) = &r {
+        // e.g. no OpenGL 2 driver (some VMs / remote desktops): leave a reason behind
+        let dir = session::data_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        app::log(&dir, &format!("start: {e}"));
+    }
+    r
 }

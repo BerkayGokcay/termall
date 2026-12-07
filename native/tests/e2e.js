@@ -43,7 +43,7 @@ const step = (n, v) => console.log(`  ${n}:`, typeof v === 'string' ? v : JSON.s
 
     await cmd('key D ctrl+shift'); await sleep(600);
     await cmd('key E ctrl+shift'); await sleep(600);
-    s = await state();
+    s = await until(async () => { const x = await state(); return x.tabs[0].panes.every(id => x.rects[id]) && x; }, 5000, 'panes drawn');
     assert.strictEqual(s.tabs[0].panes.length, 3, 'two splits');
     const [p1, p2, p3] = s.tabs[0].panes;
     assert.strictEqual(s.focused, p3);

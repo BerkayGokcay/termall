@@ -476,6 +476,7 @@ impl App {
                 }
             };
             let _ = tx.send(reply);
+            ctx.request_repaint(); // the next frame shows (and measures) what the command changed
         }
     }
 
