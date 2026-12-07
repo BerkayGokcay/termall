@@ -35,9 +35,15 @@ pub struct DockerPanel {
     pub images: Vec<Image>,
     stats: HashMap<String, Stat>,
     pending: usize,
+    /// a refresh was asked for while one was running (e.g. an action finished): run it right after
+    again: bool,
     last: Option<Instant>,
     done_at: Option<Instant>,
-    query: String,
+    pub query: String,
+    /// collapsed compose groups ("" = containers without a project)
+    collapsed: HashSet<String>,
+    /// where each container button was drawn last frame ("name:action"), read by the test control port
+    pub hits: Vec<(String, egui::Rect)>,
     busy: HashSet<String>,
     errors: HashMap<String, String>,
     tx: Sender<Msg>,
@@ -61,7 +67,7 @@ fn dangling(i: &Image) -> bool {
 impl DockerPanel {
     pub fn new(repaint: Arc<dyn Fn() + Send + Sync>) -> Self {
         let (tx, rx) = channel();
-        DockerPanel { engine: None, containers: vec![], images: vec![], stats: HashMap::new(), pending: 0, last: None, done_at: None, query: String::new(), busy: HashSet::new(), errors: HashMap::new(), tx, rx, repaint }
+        DockerPanel { engine: None, containers: vec![], images: vec![], stats: HashMap::new(), pending: 0, again: false, last: None, done_at: None, query: String::new(), collapsed: HashSet::new(), hits: vec![], busy: HashSet::new(), errors: HashMap::new(), tx, rx, repaint }
     }
 
     pub fn loading(&self) -> bool {
@@ -78,8 +84,10 @@ impl DockerPanel {
 
     pub fn refresh(&mut self) {
         if self.loading() {
+            self.again = true;
             return;
         }
+        self.again = false;
         self.pending = 1;
         self.last = Some(Instant::now());
         self.spawn(|tx| {
@@ -142,7 +150,7 @@ impl DockerPanel {
                 }
             }
         }
-        if done {
+        if done || (self.again && !self.loading()) {
             self.refresh();
         }
     }
@@ -153,6 +161,7 @@ impl DockerPanel {
 
     pub fn ui(&mut self, ui: &mut egui::Ui, t: &Theme, dd: &mut DockerDock) -> Vec<Action> {
         self.poll();
+        self.hits.clear();
         if self.engine.is_none() && !self.loading() {
             self.refresh();
         }
@@ -306,14 +315,26 @@ impl DockerPanel {
             if list.is_empty() {
                 ui.label(RichText::new(if total == 0 { "Konteyner yok." } else { "Eşleşen konteyner yok." }).color(t.text_muted));
             }
-            let mut group: Option<&str> = None;
+            let mut group: Option<Option<&str>> = None;
             for c in &list {
-                if c.project.as_deref() != group {
-                    group = c.project.as_deref();
+                let g = c.project.as_deref().unwrap_or("");
+                if group != Some(c.project.as_deref()) {
+                    group = Some(c.project.as_deref());
+                    let open = !self.collapsed.contains(g);
+                    let n = list.iter().filter(|x| x.project == c.project).count();
+                    let up = list.iter().filter(|x| x.project == c.project && x.state == "running").count();
+                    let name = if g.is_empty() { "Tekil konteynerler" } else { g };
                     ui.add_space(6.0);
-                    ui.label(RichText::new(group.map_or("Tekil konteynerler".to_string(), |p| format!("▾ {p}"))).size(11.0).strong().color(t.text_secondary));
+                    let txt = RichText::new(format!("{} {name}  ({up}/{n} çalışıyor)", if open { "▾" } else { "▸" })).size(11.5).strong().color(t.text_secondary);
+                    let resp = ui.add(egui::Button::new(txt).frame(false)).on_hover_text(if open { "Grubu kapat" } else { "Grubu aç" });
+                    self.hits.push((format!("group:{g}"), resp.rect));
+                    if resp.clicked() && !self.collapsed.remove(g) {
+                        self.collapsed.insert(g.to_string());
+                    }
                 }
-                self.container_row(ui, t, c, out);
+                if !self.collapsed.contains(g) {
+                    self.container_row(ui, t, c, out);
+                }
             }
         });
     }
@@ -322,6 +343,7 @@ impl DockerPanel {
         let r = if c.name.is_empty() { c.id.clone() } else { c.name.clone() };
         let key = format!("c:{r}");
         let busy = self.busy.contains(&key);
+        let mut hits = Vec::new();
         egui::Frame::NONE.fill(t.bg_pane).corner_radius(6).inner_margin(6).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -335,37 +357,42 @@ impl DockerPanel {
                 ui.label(RichText::new(&c.name).strong().color(t.text_bright)).on_hover_text(&c.id);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_enabled_ui(!busy, |ui| {
-                        if ui.small_button("✕").on_hover_text("Sil").clicked() {
+                        let mut hit = |name: &str, resp: egui::Response| {
+                            hits.push((format!("{r}:{name}"), resp.rect));
+                            resp.clicked()
+                        };
+                        if hit("remove", ui.small_button("✕").on_hover_text("Sil")) {
                             out.push(Action::AskRemoveContainer(r.clone()));
                         }
                         let running = c.state == "running";
-                        if running && ui.small_button(">_").on_hover_text("Terminal").clicked() {
+                        if running && hit("shell", ui.small_button(">_").on_hover_text("Terminal")) {
                             if let Some(cmd) = docker::terminal_command("shell", &r) {
                                 out.push(Action::Terminal(cmd, r.clone()));
                             }
                         }
-                        if ui.small_button("≡").on_hover_text("Loglar").clicked() {
+                        if hit("logs", ui.small_button("≡").on_hover_text("Loglar")) {
                             if let Some(cmd) = docker::terminal_command("logs", &r) {
                                 out.push(Action::Terminal(cmd, format!("logs: {r}")));
                             }
                         }
-                        let mut action = |a: &'static str| {
-                            let r = r.clone();
-                            self.act(key.clone(), move || docker::container_action(a, &r));
-                        };
+                        let mut todo = None;
                         if running {
-                            if ui.small_button("↻").on_hover_text("Yeniden başlat").clicked() {
-                                action("restart");
+                            if hit("restart", ui.small_button("↻").on_hover_text("Yeniden başlat")) {
+                                todo = Some("restart");
                             }
-                            if ui.small_button("■").on_hover_text("Durdur").clicked() {
-                                action("stop");
+                            if hit("stop", ui.small_button("■").on_hover_text("Durdur")) {
+                                todo = Some("stop");
                             }
                         } else if c.state == "paused" {
-                            if ui.small_button("▶").on_hover_text("Devam ettir").clicked() {
-                                action("unpause");
+                            if hit("unpause", ui.small_button("▶").on_hover_text("Devam ettir")) {
+                                todo = Some("unpause");
                             }
-                        } else if ui.small_button("▶").on_hover_text("Başlat").clicked() {
-                            action("start");
+                        } else if hit("start", ui.small_button("▶").on_hover_text("Başlat")) {
+                            todo = Some("start");
+                        }
+                        if let Some(a) = todo {
+                            let r = r.clone();
+                            self.act(key.clone(), move || docker::container_action(a, &r));
                         }
                         if busy {
                             ui.spinner();
@@ -384,6 +411,7 @@ impl DockerPanel {
                 ui.label(RichText::new(e).size(11.0).color(t.danger));
             }
         });
+        self.hits.extend(hits);
         ui.add_space(4.0);
     }
 

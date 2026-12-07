@@ -63,6 +63,17 @@ const step = (n, v) => console.log(`  ${n}:`, typeof v === 'string' ? v : JSON.s
     assert.strictEqual((await state()).zoomed, p1, 'zoom');
     await cmd('key Enter ctrl+shift'); await sleep(300);
     assert.strictEqual((await state()).zoomed, null);
+    // mouse: the header buttons (right to left: close, zoom, ...) take clicks; dragging a header onto another pane swaps them
+    const hb = (id, k) => `${r[id][0] + r[id][2] - 16 - 22 * k} ${r[id][1] + 13}`;
+    await cmd(`click ${hb(p2, 1)}`); await sleep(400);
+    assert.strictEqual((await state()).zoomed, p2, 'zoom button');
+    await cmd(`click ${hb(p2, 1)}`); await sleep(400);
+    assert.strictEqual((await state()).zoomed, null, 'zoom button again');
+    await cmd(`drag ${r[p1][0] + 40} ${r[p1][1] + 13} ${r[p3][0] + r[p3][2] / 2} ${r[p3][1] + r[p3][3] / 2}`); await sleep(600);
+    assert.deepStrictEqual((await state()).tabs[0].panes, [p3, p2, p1], 'header drag swaps panes');
+    await cmd(`drag ${r[p1][0] + 40} ${r[p1][1] + 13} ${r[p3][0] + r[p3][2] / 2} ${r[p3][1] + r[p3][3] / 2}`); await sleep(600);
+    assert.deepStrictEqual((await state()).tabs[0].panes, [p1, p2, p3], 'and back');
+    await cmd(`focus ${p1}`);
 
     // long command in a pane you aren't looking at -> attention
     await until(async () => (await state()).panes[p3].cwd, 20000, 'p3 prompt');
@@ -99,7 +110,7 @@ const step = (n, v) => console.log(`  ${n}:`, typeof v === 'string' ? v : JSON.s
     await cmd('key K ctrl+shift'); await sleep(300);
     assert.strictEqual((await state()).docker.open, true);
     await until(async () => { const d = (await state()).docker; return d.engine !== 'checking' && !d.loading; }, 30000, 'docker panel loaded');
-    step('docker', (await state()).docker);
+    { const { hits, ...d } = (await state()).docker; step('docker', d); } // hits holds container names: not logged
     if (process.env.TERMALL_E2E_DOCKER) {
       const d = (await state()).docker;
       assert.ok(d.engine === 'ok' && d.containers >= 1 && d.images >= 1, 'our test container is listed');

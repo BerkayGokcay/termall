@@ -30,8 +30,14 @@ pub struct App {
     history: HashMap<String, String>,
     focused: String,
     zoomed: Option<String>,
+    /// synthetic pointer events from the control port, one batch per frame
+    synth: std::collections::VecDeque<Vec<egui::Event>>,
     attention: HashSet<String>,
     leaf_rects: Vec<(String, Rect)>,
+    /// Cells of the whole pane area (last frame). New panes start at this size and only shrink into place: when a
+    /// terminal grows it pulls restored output back from the scrollback, moving the cursor below the rows ConPTY knows,
+    /// and ConPTY then stalls on its startup cursor query (the shell of a reopened pane never showed up).
+    max_cells: Size,
     renaming: Option<(usize, String)>,
     settings_open: bool,
     sidebar: bool,
@@ -170,8 +176,10 @@ impl App {
             history: s.history,
             focused: String::new(),
             zoomed: None,
+            synth: Default::default(),
             attention: HashSet::new(),
             leaf_rects: Vec::new(),
+            max_cells: Size { cols: 300, lines: 120 }, // before the first frame: larger than any window
             renaming: None,
             settings_open: false,
             sidebar: true,
@@ -240,7 +248,7 @@ impl App {
     fn start(&mut self, l: &Leaf) {
         let history = self.history.remove(&l.pane).map(String::into_bytes);
         let shell = self.shell(&l.shell);
-        match Pane::spawn(shell, l.cwd.as_deref(), Size { cols: 100, lines: 30 }, self.layout.settings.scrollback, history, self.repaint.clone()) {
+        match Pane::spawn(shell, l.cwd.as_deref(), self.max_cells, self.layout.settings.scrollback, history, self.repaint.clone()) {
             Ok(p) => {
                 if let Some(c) = &l.last_cmd {
                     p.info.lock().unwrap().last_cmd = Some(c.clone());
@@ -897,6 +905,7 @@ impl App {
                         "containers": self.docker.containers.len(),
                         "images": self.docker.images.len(),
                         "loading": self.docker.loading(),
+                        "hits": self.docker.hits.iter().map(|(k, r)| (k.clone(), serde_json::json!([r.center().x, r.center().y]))).collect::<serde_json::Map<_, _>>(),
                     },
                     "palette": self.palette.open,
                     "confirm": self.confirm.as_ref().map(|c| c.title.clone()),
@@ -945,6 +954,7 @@ impl App {
                         "fontSize" => self.set_font_size(v.parse().unwrap_or(14.0)),
                         "settings" => self.settings_open = v == "1",
                         "docker" => self.layout.docker.open = v == "1",
+                        "dockerQuery" => self.docker.query = v,
                         "explorerRoot" => {
                             if let Some(d) = crate::sys::resolve(&v, &self.explorer.root) {
                                 self.explorer.root = d;
@@ -971,6 +981,21 @@ impl App {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(cb));
                     ctx.request_repaint();
                     continue;
+                }
+                Cmd::Pointer(pts) => {
+                    let at = |(x, y): (f32, f32)| Pos2::new(x, y);
+                    let btn = |p, pressed| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                    let (first, last) = (at(pts[0]), at(*pts.last().unwrap()));
+                    self.synth.push_back(vec![egui::Event::PointerMoved(first)]);
+                    self.synth.push_back(vec![btn(first, true)]);
+                    if pts.len() > 1 {
+                        for k in 1..=6 {
+                            self.synth.push_back(vec![egui::Event::PointerMoved(first + (last - first) * (k as f32 / 6.0))]);
+                        }
+                    }
+                    self.synth.push_back(vec![btn(last, false)]);
+                    self.synth.push_back(vec![egui::Event::PointerGone]);
+                    "ok".into()
                 }
                 Cmd::Save => {
                     self.save_now();
@@ -1025,6 +1050,10 @@ impl App {
                 let label = tab.name.clone().unwrap_or_else(|| {
                     folder(self.panes.get(&ids[0]).and_then(|p| p.info.lock().unwrap().cwd.clone()).as_deref())
                 });
+                if i > 0 {
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 9.0), Sense::hover());
+                    ui.painter().hline(r.x_range().shrink(8.0), r.center().y, Stroke::new(1.0, t.border));
+                }
                 // category row
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::click());
                 let p = ui.painter();
@@ -1098,7 +1127,6 @@ impl App {
                     }
                     resp.on_hover_text(cwd.unwrap_or_default());
                 }
-                ui.add_space(4.0);
             }
         });
         if let Some(f) = action {
@@ -1121,10 +1149,23 @@ impl App {
                     self.palette.toggle();
                 }
             });
-            ui.horizontal(|ui| {
-                ui.add_space(6.0);
+            {
                 let shells: Vec<(String, String)> = self.shells.iter().map(|s| (s.id.to_string(), s.label.to_string())).collect();
-                let resp = ui.button("+ Yeni kategori").on_hover_text("Ctrl+Shift+T");
+                let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), Sense::hover());
+                let rect = row.shrink2(Vec2::new(6.0, 0.0));
+                let resp = ui.interact(rect, ui.scope_id().with("new-cat"), Sense::click())
+                    .on_hover_text("Ctrl+Shift+T · sağ tık: kabuk seç");
+                let p = ui.painter();
+                let hot = resp.hovered();
+                p.rect(rect, CornerRadius::same(6), if hot { t.accent_soft } else { t.bg_hover },
+                    Stroke::new(1.0, if hot { t.accent } else { t.border }), egui::StrokeKind::Inside);
+                p.text(rect.left_center() + Vec2::new(12.0, -1.0), egui::Align2::LEFT_CENTER, "+", FontId::proportional(17.0), t.accent);
+                p.text(rect.left_center() + Vec2::new(28.0, 0.0), egui::Align2::LEFT_CENTER, "Yeni kategori", FontId::proportional(13.0),
+                    if hot { t.text_bright } else { t.text });
+                p.text(rect.right_center() - Vec2::new(10.0, 0.0), egui::Align2::RIGHT_CENTER, "Ctrl+Shift+T", FontId::proportional(11.0), t.text_muted);
+                if hot {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
                 if resp.clicked() {
                     self.new_tab(None);
                 }
@@ -1135,7 +1176,8 @@ impl App {
                         }
                     }
                 });
-            });
+            }
+            ui.add_space(4.0);
         });
     }
 
@@ -1195,6 +1237,7 @@ impl App {
         let area = ui.max_rect().shrink(GAP);
         let font = FontId::monospace(self.layout.settings.font_size);
         let cell = termview::cell_size(ui.ctx(), &font);
+        self.max_cells = Size { cols: ((area.width() / cell.x) as usize).max(2), lines: ((area.height() / cell.y) as usize).max(1) };
         let tab = self.layout.active;
         let mut leaves = Vec::new();
         let mut dividers = Vec::new();
@@ -1202,26 +1245,12 @@ impl App {
             Some(z) if self.layout.tabs[tab].root.find(z).is_some() => leaves.push((z.clone(), area)),
             _ => layout_rects(&self.layout.tabs[tab].root, area, &mut Vec::new(), &mut leaves, &mut dividers),
         }
-        // dividers: drag to resize
-        for (path, r, dir, parent) in dividers {
-            let id = ui.scope_id().with(("div", tab, path.clone()));
-            let resp = ui.interact(r, id, Sense::drag());
-            if resp.hovered() || resp.dragged() {
-                ui.ctx().set_cursor_icon(if dir == Dir::Row { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::ResizeVertical });
-                ui.painter().rect_filled(r.shrink(1.5), 2.0, t.accent_soft);
-            }
-            if let (true, Some(pos)) = (resp.dragged(), resp.interact_pointer_pos()) {
-                let ratio = if dir == Dir::Row { (pos.x - parent.left()) / parent.width() } else { (pos.y - parent.top()) / parent.height() };
-                if let Node::Split { ratio: r, .. } = node_at_mut(&mut self.layout.tabs[tab].root, &path) {
-                    *r = ratio.clamp(0.08, 0.92);
-                }
-            }
-        }
         let mut focus_to = None;
         let mut close = None;
         let mut split = None;
         let mut zoom = None;
         let mut dropped = None;
+        let (mut dragging, mut drag_end) = (None::<String>, None::<String>);
         for (id, rect) in &leaves {
             let focused = *id == self.focused;
             let leaf = self.layout.tabs[tab].root.find(id).cloned().unwrap_or_default();
@@ -1241,6 +1270,17 @@ impl App {
                     let c: String = c.chars().take((avail / 6.5) as usize).collect();
                     p.text(head.left_center() + Vec2::new(18.0 + tw, 0.0), egui::Align2::LEFT_CENTER, c, FontId::monospace(11.0), t.text_muted);
                 }
+            }
+            let head_resp = ui.interact(head, ui.scope_id().with(("head", id)), Sense::click_and_drag());
+            if head_resp.clicked() || head_resp.drag_started() {
+                focus_to = Some(id.clone());
+            }
+            if head_resp.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                dragging = Some(id.clone());
+            }
+            if head_resp.drag_stopped() {
+                drag_end = Some(id.clone());
             }
             // header buttons (right to left): close, zoom, split down, split right
             let mut x = head.right() - 16.0;
@@ -1262,9 +1302,6 @@ impl App {
                 }
                 x -= 22.0;
             }
-            if ui.interact(head, ui.scope_id().with(("head", id)), Sense::click()).clicked() {
-                focus_to = Some(id.clone());
-            }
             let body = Rect::from_min_max(head.left_bottom() + Vec2::new(6.0, 4.0), rect.right_bottom() - Vec2::new(6.0, 4.0));
             if let Some(pane) = self.panes.get_mut(id) {
                 let st = ViewState { focused, theme: &t, font: &font, cell };
@@ -1284,6 +1321,31 @@ impl App {
             } else {
                 ui.painter().text(body.center(), egui::Align2::CENTER_CENTER, "Kabuk başlatılamadı (error.log)", FontId::proportional(13.0), t.danger);
             }
+        }
+        // dividers: drag to resize
+        for (path, r, dir, parent) in dividers {
+            let id = ui.scope_id().with(("div", tab, path.clone()));
+            let resp = ui.interact(r, id, Sense::drag());
+            if resp.hovered() || resp.dragged() {
+                ui.ctx().set_cursor_icon(if dir == Dir::Row { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::ResizeVertical });
+                ui.painter().rect_filled(r.shrink(1.5), 2.0, t.accent_soft);
+            }
+            if let (true, Some(pos)) = (resp.dragged(), resp.interact_pointer_pos()) {
+                let ratio = if dir == Dir::Row { (pos.x - parent.left()) / parent.width() } else { (pos.y - parent.top()) / parent.height() };
+                if let Node::Split { ratio: r, .. } = node_at_mut(&mut self.layout.tabs[tab].root, &path) {
+                    *r = ratio.clamp(0.08, 0.92);
+                }
+            }
+        }
+        // dragging a header over another pane: highlight it; dropping there swaps the two
+        let pointer = ui.ctx().input(|i| i.pointer.latest_pos());
+        let target = |src: &String| pointer.and_then(|p| leaves.iter().find(|(o, r)| o != src && r.contains(p)).map(|(o, r)| (o.clone(), *r)));
+        if let Some((_, r)) = dragging.as_ref().and_then(target) {
+            ui.painter().rect(r.shrink(2.0), CornerRadius::same(8), t.accent_soft, Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
+        }
+        if let Some((src, (dst, _))) = drag_end.as_ref().and_then(|s| target(s).map(|d| (s.clone(), d))) {
+            self.layout.tabs[tab].root.swap(&src, &dst);
+            focus_to = Some(src);
         }
         self.leaf_rects = leaves;
         if let Some(id) = focus_to {
@@ -1381,6 +1443,12 @@ pub fn log(dir: &std::path::Path, msg: &str) {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if let Some(batch) = self.synth.pop_front() {
+            raw.events.extend(batch);
+            ctx.request_repaint();
+        }
+    }
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.run_control(ctx);
         self.poll_panes(ctx);

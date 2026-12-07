@@ -160,6 +160,18 @@ impl Node {
             },
         }
     }
+    /// Swap the places of two leaves (with their names and state).
+    pub fn swap(&mut self, x: &str, y: &str) -> bool {
+        let (Some(lx), Some(ly)) = (self.find(x).cloned(), self.find(y).cloned()) else { return false };
+        self.walk_mut(&mut |l| {
+            if l.pane == x {
+                *l = ly.clone();
+            } else if l.pane == y {
+                *l = lx.clone();
+            }
+        });
+        true
+    }
     pub fn first(&self) -> &Leaf {
         match self {
             Node::Leaf(l) => l,
@@ -248,6 +260,19 @@ mod tests {
         assert_eq!(s.layout.settings.theme, "mono");
         assert_eq!(s.layout.settings.font_size, 15.0);
         assert_eq!(s.history["b"], "hello");
+    }
+
+    #[test]
+    fn swap_leaves() {
+        let leaf = |id: &str, cwd: &str| Leaf { pane: id.into(), cwd: Some(cwd.into()), ..Default::default() };
+        let mut n = Node::Leaf(leaf("a", "/a"));
+        n.split("a", Dir::Row, leaf("b", "/b"));
+        n.split("b", Dir::Col, leaf("c", "/c"));
+        assert!(n.swap("a", "c"));
+        assert_eq!(n.ids(), vec!["c", "b", "a"]);
+        assert_eq!(n.find("a").unwrap().cwd.as_deref(), Some("/a"), "the leaf moves with its state");
+        assert!(!n.swap("a", "missing"));
+        assert_eq!(n.ids(), vec!["c", "b", "a"]);
     }
 
     #[test]

@@ -22,6 +22,8 @@ pub enum Cmd {
     Focus(String),
     Set(String, String),
     Screenshot(PathBuf),
+    /// synthetic pointer gesture: press at the first point, move through the rest, release at the last
+    Pointer(Vec<(f32, f32)>),
     Save,
     Quit,
 }
@@ -54,6 +56,13 @@ fn parse(line: &str) -> Result<Cmd, String> {
         "focus" => Cmd::Focus(a.into()),
         "set" => Cmd::Set(a.into(), b.into()),
         "screenshot" => Cmd::Screenshot(format!("{a}{}{b}", if b.is_empty() { "" } else { " " }).into()),
+        "click" | "drag" => {
+            let n: Vec<f32> = line.split_whitespace().skip(1).map(|v| v.parse().map_err(|_| "bad number".to_string())).collect::<Result<_, _>>()?;
+            if n.len() != if c == "click" { 2 } else { 4 } {
+                return Err("usage: click x y | drag x1 y1 x2 y2".into());
+            }
+            Cmd::Pointer(n.chunks(2).map(|p| (p[0], p[1])).collect())
+        }
         "save" => Cmd::Save,
         "quit" => Cmd::Quit,
         _ => return Err("unknown command".into()),
