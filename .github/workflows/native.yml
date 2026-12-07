@@ -1,0 +1,60 @@
+name: native
+# The Rust version (native/): unit tests + end-to-end test in a real window (Xvfb on Linux), release binaries as artifacts.
+on:
+  push:
+    paths: ['native/**', '.github/workflows/native.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libgl1 libegl1 libgl1-mesa-dri fonts-dejavu-core zsh fish
+      - run: cargo test --release
+      - run: cargo build --release
+      - name: End-to-end (Linux, Xvfb)
+        if: runner.os == 'Linux'
+        env: { TERMALL_DATA: /tmp/prof, TERMALL_HEADLESS: '1', TERMALL_CONTROL_PORT: '9444', SHELL: /bin/bash }
+        run: |
+          export TESTDIR=$PWD
+          for ph in phase1 phase2; do
+            xvfb-run -a -s "-screen 0 1400x900x24" ./target/release/termall >>/tmp/app.log 2>&1 &
+            node tests/e2e.js $ph /tmp/shot || { tail -30 /tmp/app.log; exit 1; }
+            wait
+          done
+      - name: End-to-end (Windows, off-screen window)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env: { TERMALL_HEADLESS: '1', TERMALL_CONTROL_PORT: '9444' }
+        run: |
+          $env:TERMALL_DATA = "$env:RUNNER_TEMP\prof"; $env:TESTDIR = (Get-Location).Path
+          foreach ($ph in 'phase1', 'phase2') {
+            $p = Start-Process .\target\release\termall.exe -PassThru
+            node tests/e2e.js $ph "$env:RUNNER_TEMP\shot"
+            if ($LASTEXITCODE) { exit 1 }
+            $p.WaitForExit(10000) | Out-Null
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: termall-native-${{ runner.os }}
+          path: |
+            native/target/release/termall
+            native/target/release/termall.exe
+            /tmp/shot-*.png
+          if-no-files-found: ignore

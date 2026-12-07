@@ -1,0 +1,42 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // no console window in release builds
+
+mod app;
+mod control;
+mod fonts;
+mod pane;
+mod session;
+mod shells;
+mod termview;
+mod theme;
+
+use eframe::egui;
+
+fn icon() -> egui::IconData {
+    let dec = png::Decoder::new(std::io::Cursor::new(include_bytes!("../assets/icon.png")));
+    let mut r = dec.read_info().expect("icon");
+    let mut buf = vec![0; r.output_buffer_size().expect("icon size")];
+    let info = r.next_frame(&mut buf).expect("icon frame");
+    buf.truncate(info.buffer_size());
+    egui::IconData { rgba: buf, width: info.width, height: info.height }
+}
+
+fn main() -> eframe::Result {
+    // TERMALL_HEADLESS=1 (automated tests): off-screen, no taskbar button, never takes focus.
+    let headless = std::env::var_os("TERMALL_HEADLESS").is_some();
+    let mut vp = egui::ViewportBuilder::default()
+        .with_title("TermAll")
+        .with_app_id("termall")
+        .with_icon(icon())
+        .with_inner_size([1200.0, 760.0])
+        .with_min_inner_size([480.0, 300.0]);
+    if headless {
+        vp = vp.with_position([-20000.0, -20000.0]).with_taskbar(false).with_active(false);
+    }
+    let options = eframe::NativeOptions {
+        viewport: vp,
+        persist_window: !headless,
+        renderer: eframe::Renderer::Glow,
+        ..Default::default()
+    };
+    eframe::run_native("TermAll", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
+}
