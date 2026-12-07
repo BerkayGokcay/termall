@@ -63,6 +63,28 @@ pub struct Layout {
     pub settings: Settings,
     #[serde(default)]
     pub explorer: ExplorerState,
+    /// Docker panel on the right (Electron: layout.dockerDock {open, width}; the view settings ride along)
+    #[serde(default, rename = "dockerDock")]
+    pub docker: DockerDock,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DockerDock {
+    pub open: bool,
+    pub width: f32,
+    /// auto refresh in ms, 0 = off
+    pub interval: u64,
+    pub tab: String,
+    pub c_filter: String,
+    pub c_sort: String,
+    pub i_filter: String,
+    pub i_sort: String,
+}
+impl Default for DockerDock {
+    fn default() -> Self {
+        DockerDock { open: false, width: 400.0, interval: 0, tab: "containers".into(), c_filter: "all".into(), c_sort: "name".into(), i_filter: "all".into(), i_sort: "newest".into() }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

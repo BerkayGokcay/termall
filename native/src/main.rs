@@ -3,6 +3,8 @@
 mod aisessions;
 mod app;
 mod control;
+mod docker;
+mod dockerpanel;
 mod explorer;
 mod palette;
 mod sys;

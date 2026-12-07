@@ -95,6 +95,18 @@ const step = (n, v) => console.log(`  ${n}:`, typeof v === 'string' ? v : JSON.s
     await cmd(`screenshot ${shot}-palette.png`);
     await cmd('key P ctrl+shift'); await sleep(200);
     assert.strictEqual((await state()).palette, false);
+    // Docker panel: Ctrl+Shift+K; only reads (version / ps / images / stats), never touches a container
+    await cmd('key K ctrl+shift'); await sleep(300);
+    assert.strictEqual((await state()).docker.open, true);
+    await until(async () => { const d = (await state()).docker; return d.engine !== 'checking' && !d.loading; }, 30000, 'docker panel loaded');
+    step('docker', (await state()).docker);
+    if (process.env.TERMALL_E2E_DOCKER) {
+      const d = (await state()).docker;
+      assert.ok(d.engine === 'ok' && d.containers >= 1 && d.images >= 1, 'our test container is listed');
+    }
+    await cmd(`screenshot ${shot}-docker.png`).then(r => assert.strictEqual(r, 'ok'));
+    await cmd('key K ctrl+shift'); await sleep(200);
+    assert.strictEqual((await state()).docker.open, false);
 
     // an AI CLI running (a fake "claude" that just waits): closing asks first, in-app
     // a fake "claude" that only waits, FIRST on PATH (made by the runner: TERMALL_FAKE_AI_BIN) — never the real CLI.

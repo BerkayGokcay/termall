@@ -1,5 +1,6 @@
 //! The window: categories (tabs) in the sidebar, split panes, shortcuts, settings, session save/restore.
 use crate::control::{Cmd, Control};
+use crate::dockerpanel::{self, DockerPanel};
 use crate::explorer::{self, Explorer};
 use crate::palette::{self, Palette, Sec};
 use crate::pane::{Pane, Size};
@@ -41,6 +42,7 @@ pub struct App {
     control: Option<Control>,
     seq: u64,
     explorer: Explorer,
+    docker: DockerPanel,
     palette: Palette,
     /// Recently closed panes for Ctrl+Shift+Z: tab index, leaf (cwd, shell…), output.
     closed: Vec<(usize, Leaf, String)>,
@@ -77,6 +79,8 @@ struct Confirm {
 enum Then {
     ClosePane(String),
     CloseTab(usize),
+    RemoveContainer(String),
+    RemoveImage(String),
 }
 
 /// Everything the app can do from shortcuts, the palette and menus.
@@ -88,6 +92,7 @@ pub enum C {
     Close,
     Zoom,
     Explorer,
+    Docker,
     Sidebar,
     Settings,
     Palette,
@@ -108,6 +113,7 @@ pub const COMMANDS: &[(C, &str, &str)] = &[
     (C::Reopen, "Kapatılanı geri aç", "Ctrl+Shift+Z"),
     (C::Zoom, "Paneli tam ekran aç / kapat", "Ctrl+Shift+Enter"),
     (C::Explorer, "Dosya gezginini aç / kapat", "Ctrl+Shift+B"),
+    (C::Docker, "Docker: konteynerler ve imajlar", "Ctrl+Shift+K"),
     (C::Sidebar, "Kenar çubuğunu gizle / göster", "Ctrl+Shift+S"),
     (C::Palette, "Komut paleti", "Ctrl+Shift+P"),
     (C::Settings, "Görünüm", "Ctrl+,"),
@@ -172,10 +178,11 @@ impl App {
             last_save: Instant::now(),
             last_saved_json: String::new(),
             title: String::new(),
-            repaint,
+            repaint: repaint.clone(),
             control,
             seq: 0,
             explorer: Explorer::new(dirs::home_dir().unwrap_or_default()),
+            docker: DockerPanel::new(repaint.clone()),
             palette: Palette::new(),
             closed: Vec::new(),
             confirm: None,
@@ -382,6 +389,7 @@ impl App {
             C::Reopen => self.reopen(),
             C::Zoom => self.zoomed = if self.zoomed.is_some() { None } else { Some(self.focused.clone()) },
             C::Explorer => self.layout.explorer.open = !self.layout.explorer.open,
+            C::Docker => self.layout.docker.open = !self.layout.docker.open,
             C::Sidebar => self.sidebar = !self.sidebar,
             C::Palette => {
                 self.palette.toggle();
@@ -560,13 +568,30 @@ impl App {
         if let Some(yes) = answer {
             self.confirm = None;
             if yes {
-                match then {
-                    Then::ClosePane(id) => self.close_pane(&id),
-                    Then::CloseTab(i) if i < self.layout.tabs.len() => self.close_tab(i),
-                    _ => {}
-                }
+                self.confirmed(then);
             }
         }
+    }
+
+    fn confirmed(&mut self, then: Then) {
+        match then {
+            Then::ClosePane(id) => self.close_pane(&id),
+            Then::CloseTab(i) if i < self.layout.tabs.len() => self.close_tab(i),
+            Then::RemoveContainer(r) => self.docker.remove_container(r),
+            Then::RemoveImage(r) => self.docker.remove_image(r),
+            _ => {}
+        }
+    }
+
+    /// A new category running one command (Docker logs / shell), named after it.
+    fn command_tab(&mut self, cmd: String, title: String) {
+        let cwd = self.pane_cwd(&self.focused.clone());
+        let leaf = self.new_leaf(None, cwd);
+        self.init_cmd.insert(leaf.pane.clone(), cmd);
+        self.start(&leaf);
+        let id = leaf.pane.clone();
+        self.layout.tabs.push(Tab { name: Some(title), root: Node::Leaf(leaf) });
+        self.set_focus(&id);
     }
 
     fn restart(&mut self, id: &str) {
@@ -652,6 +677,7 @@ impl App {
             Key::V if cs => Some(C::Paste),
             Key::Enter if cs => Some(C::Zoom),
             Key::B if cs => Some(C::Explorer),
+            Key::K if cs => Some(C::Docker),
             Key::S if cs => Some(C::Sidebar),
             Key::P if cs => Some(C::Palette),
             Key::Tab if m.ctrl => Some(if m.shift { C::PrevTab } else { C::NextTab }),
@@ -865,6 +891,13 @@ impl App {
                     "focused": self.focused,
                     "zoomed": self.zoomed,
                     "explorer": { "open": self.layout.explorer.open, "root": self.explorer.root, "width": self.explorer_drawn },
+                    "docker": {
+                        "open": self.layout.docker.open,
+                        "engine": match &self.docker.engine { None => "checking", Some(Ok(_)) => "ok", Some(Err((r, _))) => match r { crate::docker::Reason::Missing => "missing", crate::docker::Reason::Daemon => "daemon", crate::docker::Reason::Error => "error" } },
+                        "containers": self.docker.containers.len(),
+                        "images": self.docker.images.len(),
+                        "loading": self.docker.loading(),
+                    },
                     "palette": self.palette.open,
                     "confirm": self.confirm.as_ref().map(|c| c.title.clone()),
                     "closed": self.closed.len(),
@@ -911,6 +944,7 @@ impl App {
                         "theme" => self.layout.settings.theme = v,
                         "fontSize" => self.set_font_size(v.parse().unwrap_or(14.0)),
                         "settings" => self.settings_open = v == "1",
+                        "docker" => self.layout.docker.open = v == "1",
                         "explorerRoot" => {
                             if let Some(d) = crate::sys::resolve(&v, &self.explorer.root) {
                                 self.explorer.root = d;
@@ -921,11 +955,7 @@ impl App {
                             // answer an open confirmation: "yes" / "no"
                             if let Some(c) = self.confirm.take() {
                                 if v == "yes" {
-                                    match c.then {
-                                        Then::ClosePane(id) => self.close_pane(&id),
-                                        Then::CloseTab(i) if i < self.layout.tabs.len() => self.close_tab(i),
-                                        _ => {}
-                                    }
+                                    self.confirmed(c.then);
                                 }
                             }
                         }
@@ -1083,6 +1113,9 @@ impl App {
                 }
                 if ui.selectable_label(self.layout.explorer.open, "Gezgin").on_hover_text("Ctrl+Shift+B").clicked() {
                     self.layout.explorer.open = !self.layout.explorer.open;
+                }
+                if ui.selectable_label(self.layout.docker.open, "Docker").on_hover_text("Ctrl+Shift+K").clicked() {
+                    self.layout.docker.open = !self.layout.docker.open;
                 }
                 if ui.button("Palet").on_hover_text("Ctrl+Shift+P").clicked() {
                     self.palette.toggle();
@@ -1409,6 +1442,37 @@ impl eframe::App for App {
                     explorer::Action::Paste(p) => {
                         let q = self.quote_path(&p);
                         self.paste_into_focused(&q);
+                    }
+                }
+            }
+        }
+        if self.layout.docker.open {
+            let mut dd = std::mem::take(&mut self.layout.docker);
+            let r = egui::Panel::right("docker")
+                .resizable(false)
+                .exact_size(dd.width.clamp(260.0, 900.0))
+                .frame(egui::Frame::NONE.fill(t.bg_sidebar).inner_margin(egui::Margin::symmetric(8, 0)))
+                .show_separator_line(false)
+                .show_inside(ui, |ui| self.docker.ui(ui, &t, &mut dd));
+            let edge = r.response.rect;
+            let handle = Rect::from_min_max(Pos2::new(edge.left() - 3.0, edge.top()), Pos2::new(edge.left() + 3.0, edge.bottom()));
+            let h = ui.interact(handle, ui.scope_id().with("dk-resize"), Sense::drag());
+            if h.hovered() || h.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                ui.painter().rect_filled(handle.shrink2(Vec2::new(1.5, 0.0)), 1.0, t.accent_soft);
+            }
+            if let (true, Some(p)) = (h.dragged(), h.interact_pointer_pos()) {
+                dd.width = (edge.right() - p.x).round().clamp(260.0, 900.0);
+            }
+            self.layout.docker = dd;
+            for a in r.inner {
+                match a {
+                    dockerpanel::Action::Terminal(cmd, title) => self.command_tab(cmd, title),
+                    dockerpanel::Action::AskRemoveContainer(r) => {
+                        self.confirm = Some(Confirm { title: "Konteyneri sil".into(), message: format!("\"{r}\" konteyneri kalıcı olarak silinecek. Devam edilsin mi?"), ok: "Sil", then: Then::RemoveContainer(r) })
+                    }
+                    dockerpanel::Action::AskRemoveImage(r, name) => {
+                        self.confirm = Some(Confirm { title: "İmajı sil".into(), message: format!("\"{name}\" imajı silinecek. Devam edilsin mi?"), ok: "Sil", then: Then::RemoveImage(r) })
                     }
                 }
             }
