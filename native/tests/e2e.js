@@ -12,7 +12,7 @@ const connect = () => new Promise((res, rej) => {
   sock.on('data', d => {
     buf += d;
     let i;
-    while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); waiters.shift()(line.replace(/\\n/g, '\n')); }
+    while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); waiters.shift()(line.replace(/\\([\\n])/g, (_, c) => (c === 'n' ? '\n' : '\\'))); } // one reply per line: \ and newline escaped
   });
 });
 const cmd = c => new Promise(r => { waiters.push(r); sock.write(c + '\n'); });
@@ -26,6 +26,12 @@ async function until(fn, ms = 15000, what = 'condition') {
 const step = (n, v) => console.log(`  ${n}:`, typeof v === 'string' ? v : JSON.stringify(v));
 
 (async () => {
+  // Safety: the AI steps type "claude"; it must resolve to the runner's fake, never to a real AI CLI.
+  const fakeBin = process.env.TERMALL_FAKE_AI_BIN;
+  if (!fakeBin || !(process.env.PATH || '').toLowerCase().startsWith(fakeBin.toLowerCase())) {
+    console.error('FAIL refusing to run: TERMALL_FAKE_AI_BIN must be first on PATH (a fake claude), see the runner');
+    process.exit(1);
+  }
   for (let i = 0; ; i++) { try { await connect(); break; } catch { if (i > 60) throw new Error('no control port'); await sleep(500); } }
   if (phase === 'phase1') {
     let s = await state();
@@ -91,10 +97,25 @@ const step = (n, v) => console.log(`  ${n}:`, typeof v === 'string' ? v : JSON.s
     assert.strictEqual((await state()).palette, false);
 
     // an AI CLI running (a fake "claude" that just waits): closing asks first, in-app
-    const fake = process.platform === 'win32' ? 'function claude { Start-Sleep 60 }' : 'claude() { sleep 60; }';
-    await write(p2, fake + String.fromCharCode(13)); await sleep(800);
-    await write(p2, "claude" + String.fromCharCode(13));
+    // a fake "claude" that only waits, FIRST on PATH (made by the runner: TERMALL_FAKE_AI_BIN) — never the real CLI.
+    // Checked inside the pane's own shell first (its PATH is what counts); the marker is built so the echoed command can't match.
+    await write(p2, (process.platform === 'win32'
+      ? `if ((Get-Command claude).Source -like '*fakebin*') { 'FAKE' + '-AI-OK' }`
+      : `case "$(command -v claude)" in *fakebin*) echo FAKE''-AI-OK;; esac`) + '\r');
+    await until(async () => (await text(p2)).includes('FAKE-AI-OK'), 10000, 'pane resolves claude to the fake (refusing to run the real CLI)')
+      .catch(e => { console.error('FAIL claude in the pane is not the fake: stopping before running it'); process.exit(1); });
+    await write(p2, 'claude' + String.fromCharCode(13));
     await until(async () => (await state()).ai[p2] === 'claude', 10000, 'AI detected');
+    // its session file appears in the (fake) Claude store -> the pane learns the session id
+    if (process.env.TERMALL_AI_HOME) {
+      const path = require('node:path'), fs = require('node:fs');
+      const enc = path.resolve(process.env.TESTDIR).replace(/[^a-zA-Z0-9-]/g, '-');
+      const dir = path.join(process.env.TERMALL_AI_HOME, '.claude', 'projects', enc);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'e2e-session-1.jsonl'), JSON.stringify({ type: 'user', message: { content: 'e2e oturumu' } }) + String.fromCharCode(10));
+      await until(async () => (await state()).leafAi[p2]?.id === 'e2e-session-1', 15000, 'AI session id found');
+      step('leafAi', (await state()).leafAi[p2]);
+    }
     const closed0 = (await state()).closed;
     await cmd('key W ctrl+shift'); await sleep(300);
     assert.strictEqual((await state()).confirm, 'claude çalışıyor');
@@ -113,6 +134,13 @@ const step = (n, v) => console.log(`  ${n}:`, typeof v === 'string' ? v : JSON.s
     const back = s.focused;
     assert.ok(s.tabs[0].panes.includes(back) && back !== p2);
     assert.ok((await text(back)).includes('hello') || (await text(back)).includes('claude'), 'output restored');
+    if (process.env.TERMALL_AI_HOME) {
+      await until(async () => (await state()).panes[back].lastCmd === 'claude --resume e2e-session-1', 15000, 'reopened AI pane resumes its session').catch(async e => {
+        console.log('--- reopened pane:\n' + (await text(back)).split('\n').slice(-8).join('\n'));
+        console.log('--- state:', JSON.stringify({ leafAi: (await state()).leafAi[back], pane: (await state()).panes[back], initCmd: (await state()).initCmd }));
+        throw e;
+      });
+    }
     await cmd(`focus ${p3}`);
     await cmd('key W ctrl+shift'); await sleep(300); // p3: plain shell, no question
     assert.strictEqual((await state()).confirm, null);
@@ -125,8 +153,8 @@ const step = (n, v) => console.log(`  ${n}:`, typeof v === 'string' ? v : JSON.s
     await cmd(`screenshot ${shot}-light.png`).then(r => assert.strictEqual(r, 'ok'));
     await cmd('set settings 0'); await cmd('set theme night');
     await until(async () => (await state()).panes[p2b].cwd, 15000, 'reopened prompt');
-    await write(p2b, 'echo RESTART-MARK\r');
-    await until(async () => (await text(p2b)).includes('RESTART-MARK\n'), 10000, 'restart mark');
+    // p2b runs the resumed (fake) claude: still running at quit, so it must come back by itself after the restart
+    await until(async () => (await state()).ai[p2b] === 'claude', 10000, 'AI running at quit');
     await cmd('save');
     console.log('phase1 ok');
     await cmd('quit');
@@ -137,7 +165,10 @@ const step = (n, v) => console.log(`  ${n}:`, typeof v === 'string' ? v : JSON.s
     assert.strictEqual(s.tabs[0].panes.length, 1);
     const p2 = s.tabs[0].panes[0];
     const t = await text(p2);
-    assert.ok(t.includes('RESTART-MARK') && t.includes('önceki oturum'), 'scrollback restored');
+    if (!t.includes('önceki oturum') || !t.split('\n').join('').includes('claude --resume')) console.log('--- pane', p2, JSON.stringify(t.split('\n').filter(l => l.trim()).slice(-12)));
+    assert.ok(t.split('\n').join('').includes('claude --resume e2e-session-1') && t.includes('önceki oturum'), 'scrollback restored');
+    await until(async () => /^claude --(resume|continue)/.test((await state()).panes[p2].lastCmd || ''), 20000, 'AI resumed after restart');
+    step('resumed with', (await state()).panes[p2].lastCmd);
     await until(async () => (await state()).panes[p2].cwd?.toLowerCase() === process.env.TESTDIR.toLowerCase(), 20000, 'reopened in its folder');
     console.log('phase2 ok');
     await cmd('quit');

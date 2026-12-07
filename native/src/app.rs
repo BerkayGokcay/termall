@@ -3,7 +3,8 @@ use crate::control::{Cmd, Control};
 use crate::explorer::{self, Explorer};
 use crate::palette::{self, Palette, Sec};
 use crate::pane::{Pane, Size};
-use crate::session::{self, Dir, Layout, Leaf, Node, Session, Tab};
+use crate::aisessions;
+use crate::session::{self, Ai, Dir, Layout, Leaf, Node, Session, Tab};
 use crate::shells::{self, Shell};
 use crate::termview::{self, ViewState};
 use crate::theme::{self, Theme};
@@ -46,6 +47,23 @@ pub struct App {
     confirm: Option<Confirm>,
     window_focused: bool,
     explorer_drawn: f32,
+    /// Typed at a pane's first prompt: an AI resume command, or the command a pane was opened for.
+    init_cmd: HashMap<String, String>,
+    /// AI session ids found in the background: (pane, cli, id).
+    ai_rx: std::sync::mpsc::Receiver<(String, String, String)>,
+    ai_tx: std::sync::mpsc::Sender<(String, String, String)>,
+    ai_poll: Instant,
+    /// Past AI sessions of the focused folder, loaded when the palette opens.
+    ai_list: Vec<aisessions::Session>,
+}
+
+/// Where the AI CLIs keep their sessions (tests point it at a fake home: TERMALL_AI_HOME).
+fn ai_home() -> Option<PathBuf> {
+    std::env::var_os("TERMALL_AI_HOME").map(PathBuf::from).or_else(dirs::home_dir)
+}
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
 }
 
 /// In-app confirmation (no OS dialogs).
@@ -104,6 +122,7 @@ pub const COMMANDS: &[(C, &str, &str)] = &[
 
 #[derive(Clone)]
 enum Pick {
+    Ai(String, String),
     Tab(usize),
     Pane(String),
     Cmd(C),
@@ -134,6 +153,7 @@ impl App {
         let s = session::load(&dir);
         let c2 = ctx.clone();
         let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || c2.request_repaint());
+        let (ai_tx, ai_rx) = std::sync::mpsc::channel();
         let control = std::env::var("TERMALL_CONTROL_PORT").ok().and_then(|p| p.parse().ok()).map(|port| Control::start(port, repaint.clone()));
         let mut app = App {
             shells: shells::available(&dir),
@@ -161,6 +181,11 @@ impl App {
             confirm: None,
             window_focused: true,
             explorer_drawn: 0.0,
+            init_cmd: HashMap::new(),
+            ai_rx,
+            ai_tx,
+            ai_poll: Instant::now(),
+            ai_list: Vec::new(),
         };
         if app.layout.tabs.is_empty() {
             let leaf = app.new_leaf(None, None);
@@ -174,6 +199,11 @@ impl App {
             v
         }).collect();
         for l in &leaves {
+            if let Some(ai) = l.ai.as_ref().filter(|a| a.running) {
+                if let Some(cmd) = aisessions::resume_command(&ai.cli, ai.id.as_deref()) {
+                    app.init_cmd.insert(l.pane.clone(), cmd);
+                }
+            }
             app.start(l);
         }
         app.focused = app.layout.tabs[app.layout.active].root.first().pane.clone();
@@ -327,6 +357,10 @@ impl App {
         let Some((t, mut leaf, hist)) = self.closed.pop() else { return };
         leaf.pane = self.new_id();
         self.history.insert(leaf.pane.clone(), hist);
+        // a closed AI pane comes back into its session
+        if let Some(cmd) = leaf.ai.as_ref().filter(|a| a.running).and_then(|a| aisessions::resume_command(&a.cli, a.id.as_deref())) {
+            self.init_cmd.insert(leaf.pane.clone(), cmd);
+        }
         self.start(&leaf);
         let id = leaf.pane.clone();
         let f = self.focused.clone();
@@ -349,7 +383,14 @@ impl App {
             C::Zoom => self.zoomed = if self.zoomed.is_some() { None } else { Some(self.focused.clone()) },
             C::Explorer => self.layout.explorer.open = !self.layout.explorer.open,
             C::Sidebar => self.sidebar = !self.sidebar,
-            C::Palette => self.palette.toggle(),
+            C::Palette => {
+                self.palette.toggle();
+                if self.palette.open {
+                    // past AI sessions of the focused folder (reads only the head of ≤ 30 files per CLI)
+                    let cwd = self.pane_cwd(&self.focused).unwrap_or_default();
+                    self.ai_list = ai_home().map(|h| aisessions::list(&cwd, 30, &h)).unwrap_or_default();
+                }
+            }
             C::Settings => self.settings_open = !self.settings_open,
             C::NextTab => self.cycle_tab(1),
             C::PrevTab => self.cycle_tab(-1),
@@ -406,6 +447,19 @@ impl App {
         for (c, label, key) in COMMANDS {
             v.push(palette::Item { sec: Sec::Cmd, label: label.to_string(), sub: String::new(), key: key.to_string(), badge: None, action: Some(Pick::Cmd(*c)) });
         }
+        for s in &self.ai_list {
+            let open = self.layout.tabs.iter().any(|t| { let mut f = false; t.root.walk(&mut |l| f |= l.ai.as_ref().and_then(|a| a.id.as_deref()) == Some(&s.id)); f });
+            let age = ((now_ms() - s.mtime) / 1000.0).max(0.0) as u64;
+            let when = if age < 3600 { format!("{} dk", age / 60) } else if age < 86400 { format!("{} sa", age / 3600) } else if age < 2 * 86400 { "dün".into() } else { format!("{} gün", age / 86400) };
+            v.push(palette::Item {
+                sec: Sec::Ai,
+                label: s.title.clone().unwrap_or_else(|| "(başlıksız)".into()),
+                sub: format!("{} · {} · {when}", s.cli, &s.id[..s.id.len().min(8)]),
+                key: String::new(),
+                badge: open.then(|| ("açık".into(), false)),
+                action: Some(Pick::Ai(s.cli.clone(), s.id.clone())),
+            });
+        }
         let snips = self.snippets();
         if snips.is_empty() {
             let hint = format!("Snippet ekle: {}", self.dir.join("snippets.json").display());
@@ -416,6 +470,45 @@ impl App {
             v.push(palette::Item { sec: Sec::Snip, sub: if preview != s.name { preview } else { String::new() }, label: s.name, key: String::new(), badge: None, action: Some(Pick::Snippet(s.text)) });
         }
         v
+    }
+
+    /// A past AI session: its pane if it's open, else a new pane on the right that resumes it.
+    fn open_ai_session(&mut self, cli: &str, sid: &str) {
+        let mut open = None;
+        for t in &self.layout.tabs {
+            t.root.walk(&mut |l| {
+                if l.ai.as_ref().and_then(|a| a.id.as_deref()) == Some(sid) {
+                    open = Some(l.pane.clone());
+                }
+            });
+        }
+        if let Some(id) = open {
+            return self.set_focus(&id);
+        }
+        let f = self.focused.clone();
+        let Some(ti) = self.tab_of(&f) else { return };
+        let shell = self.layout.tabs[ti].root.find(&f).map(|l| l.shell.clone());
+        let mut leaf = self.new_leaf(shell, self.pane_cwd(&f));
+        leaf.ai = Some(Ai { cli: cli.into(), id: Some(sid.into()), running: true, since: now_ms() });
+        if let Some(cmd) = aisessions::resume_command(cli, Some(sid)) {
+            self.init_cmd.insert(leaf.pane.clone(), cmd);
+        }
+        self.start(&leaf);
+        let id = leaf.pane.clone();
+        self.layout.tabs[ti].root.split(&f, Dir::Row, leaf);
+        self.set_focus(&id);
+    }
+
+    fn leaf_ai_json(&self) -> serde_json::Map<String, serde_json::Value> {
+        let mut m = serde_json::Map::new();
+        for t in &self.layout.tabs {
+            t.root.walk(&mut |l| {
+                if let Some(a) = &l.ai {
+                    m.insert(l.pane.clone(), serde_json::to_value(a).unwrap_or_default());
+                }
+            });
+        }
+        m
     }
 
     fn tab_label(&self, i: usize) -> String {
@@ -626,7 +719,81 @@ impl App {
     }
 
     // --- periodic -------------------------------------------------------------
+    fn leaf_mut(&mut self, id: &str) -> Option<&mut Leaf> {
+        self.layout.tabs.iter_mut().find_map(|t| t.root.find_mut(id))
+    }
+
+    /// AI state per pane: started / exited from the shell's command lines; session ids found in the background.
+    fn poll_ai(&mut self) {
+        let ids: Vec<String> = self.panes.keys().cloned().collect();
+        for id in &ids {
+            let (running, cmd) = { let i = self.panes[id].info.lock().unwrap(); (i.ai.clone(), i.last_cmd.clone()) };
+            let resuming = self.init_cmd.contains_key(id); // not "exited" before its resume command was even typed
+            let Some(leaf) = self.leaf_mut(id) else { continue };
+            match (running, &mut leaf.ai) {
+                (Some(cli), Some(ai)) if ai.cli == cli && ai.running => {}
+                (Some(cli), cur) => {
+                    // `claude --resume <id>` keeps the known id until polling finds a newer one
+                    let keep = cur.as_ref().filter(|a| a.cli == cli).and_then(|a| a.id.clone()).filter(|i| cmd.as_deref().is_some_and(|c| c.contains(i.as_str())));
+                    *cur = Some(Ai { cli, id: keep, running: true, since: now_ms() });
+                }
+                (None, Some(ai)) if ai.running && !resuming => ai.running = false,
+                _ => {}
+            }
+        }
+        for (pane, cli, sid) in self.ai_rx.try_iter().collect::<Vec<_>>() {
+            if let Some(ai) = self.leaf_mut(&pane).and_then(|l| l.ai.as_mut()).filter(|a| a.cli == cli && a.running) {
+                ai.id = Some(sid);
+            }
+        }
+        if self.ai_poll.elapsed() < Duration::from_secs(4) {
+            return;
+        }
+        self.ai_poll = Instant::now();
+        let mut jobs = Vec::new();
+        for t in &self.layout.tabs {
+            t.root.walk(&mut |l| {
+                if let Some(ai) = l.ai.as_ref().filter(|a| a.running) {
+                    if let Some(cwd) = self.panes.get(&l.pane).and_then(|p| p.info.lock().unwrap().cwd.clone()) {
+                        jobs.push((l.pane.clone(), ai.cli.clone(), cwd, ai.since - 2000.0, ai.id.clone()));
+                    }
+                }
+            });
+        }
+        if jobs.is_empty() {
+            return;
+        }
+        let (tx, wake) = (self.ai_tx.clone(), self.repaint.clone());
+        std::thread::spawn(move || {
+            let Some(home) = ai_home() else { return };
+            for (pane, cli, cwd, since, known) in jobs {
+                if let Some(id) = aisessions::latest(&cli, &cwd, since, &home).filter(|i| Some(i) != known.as_ref()) {
+                    let _ = tx.send((pane, cli, id));
+                    wake();
+                }
+            }
+        });
+    }
+
     fn poll_panes(&mut self, ctx: &egui::Context) {
+        // commands waiting for a pane's first prompt (AI resume, Docker logs/shell…)
+        // A moment after the first prompt, so the shell's line editor is reading input.
+        let settle = Duration::from_millis(300);
+        let ready: Vec<String> = self
+            .init_cmd
+            .keys()
+            .filter(|id| self.panes.get(*id).is_some_and(|p| p.info.lock().unwrap().last_prompt.is_some_and(|t| t.elapsed() >= settle)))
+            .cloned()
+            .collect();
+        if self.init_cmd.len() > ready.len() {
+            ctx.request_repaint_after(Duration::from_millis(100)); // check again soon
+        }
+        for id in ready {
+            if let (Some(cmd), Some(p)) = (self.init_cmd.remove(&id), self.panes.get(&id)) {
+                p.write(format!("{cmd}\r").as_bytes());
+            }
+        }
+        self.poll_ai();
         let window_focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
         if window_focused && !self.window_focused {
             self.explorer.refresh(); // files may have changed while we were in the background
@@ -701,6 +868,8 @@ impl App {
                     "palette": self.palette.open,
                     "confirm": self.confirm.as_ref().map(|c| c.title.clone()),
                     "closed": self.closed.len(),
+                    "leafAi": self.leaf_ai_json(),
+                    "initCmd": self.init_cmd.len(),
                     "ai": self.panes.iter().filter_map(|(id, p)| p.info.lock().unwrap().ai.clone().map(|a| (id.clone(), a))).collect::<HashMap<_, _>>(),
                     "theme": self.layout.settings.theme,
                     "fontSize": self.layout.settings.font_size,
@@ -1259,6 +1428,7 @@ impl eframe::App for App {
                     Pick::Pane(id) => self.set_focus(&id),
                     Pick::Cmd(c) => self.run(&ctx, c),
                     Pick::Snippet(s) => self.paste_into_focused(&s),
+                    Pick::Ai(cli, sid) => self.open_ai_session(&cli, &sid),
                     _ => {}
                 }
             }

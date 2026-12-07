@@ -40,6 +40,7 @@ pub struct Info {
     pub exited: bool,
     /// The previous command finished (a prompt arrived) — the UI consumes it (attention / notification).
     pub prompt_seq: u64,
+    pub last_prompt: Option<std::time::Instant>,
     pub cmd_started: Option<std::time::Instant>,
     pub finished_long: Option<(String, u64)>,
     /// AI CLI running in this pane (claude, gemini, codex, agy): from the command line, until the next prompt.
@@ -53,6 +54,9 @@ pub struct Info {
 #[derive(Clone)]
 pub struct Listener {
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    /// Replaying saved output: its old queries (cursor position, colors…) must not be answered into the new shell —
+    /// the half-read reply swallowed the first key typed afterwards ("laude --resume …").
+    replaying: Arc<std::sync::atomic::AtomicBool>,
     info: Arc<Mutex<Info>>,
     repaint: Arc<dyn Fn() + Send + Sync>,
 }
@@ -60,7 +64,9 @@ impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         match event {
             Event::PtyWrite(s) => {
-                let _ = self.writer.lock().unwrap().write_all(s.as_bytes());
+                if !self.replaying.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = self.writer.lock().unwrap().write_all(s.as_bytes());
+                }
             }
             Event::Title(t) => self.info.lock().unwrap().title = Some(t),
             Event::ResetTitle => self.info.lock().unwrap().title = None,
@@ -96,6 +102,10 @@ impl Pane {
         let pair = native_pty_system().openpty(PtySize { rows: size.lines as u16, cols: size.cols as u16, pixel_width: 0, pixel_height: 0 })?;
         let mut cmd = CommandBuilder::new(&shell.program);
         cmd.args(&shell.args);
+        // portable-pty rebuilds PATH from the registry on Windows; keep ours (as node-pty did), it may hold dirs added at launch
+        if let Some(p) = std::env::var_os("PATH") {
+            cmd.env("PATH", p);
+        }
         let dir = cwd.filter(|d| Path::new(d).is_dir()).map(Into::into).or_else(dirs::home_dir);
         if let Some(d) = &dir {
             cmd.cwd(d);
@@ -119,7 +129,8 @@ impl Pane {
         let writer: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(pair.master.take_writer()?));
         let mut reader = pair.master.try_clone_reader()?;
         let info = Arc::new(Mutex::new(Info { cwd: dir.map(|d| d.to_string_lossy().into_owned()), ..Default::default() }));
-        let listener = Listener { writer: writer.clone(), info: info.clone(), repaint: repaint.clone() };
+        let replaying = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let listener = Listener { writer: writer.clone(), info: info.clone(), repaint: repaint.clone(), replaying: replaying.clone() };
         let config = Config { scrolling_history: scrollback, ..Default::default() };
         let term = Arc::new(FairMutex::new(Term::new(config, &size, listener)));
 
@@ -127,7 +138,9 @@ impl Pane {
         if let Some(mut h) = history.filter(|h| !h.is_empty()) {
             // Old output first, then a separator; the new shell starts below it.
             h.extend_from_slice("\r\n\x1b[0m\x1b[90m── önceki oturum ──\x1b[0m\r\n".as_bytes());
+            replaying.store(true, std::sync::atomic::Ordering::Relaxed);
             processor.advance(&mut *term.lock(), &h);
+            replaying.store(false, std::sync::atomic::Ordering::Relaxed);
             info.lock().unwrap().history = h;
         }
 
@@ -216,6 +229,7 @@ fn apply_osc(i: &mut Info, o: Osc) {
         Osc::Cwd(c) => {
             i.cwd = Some(c);
             i.prompt_seq += 1;
+            i.last_prompt = Some(std::time::Instant::now());
             if let Some(cli) = i.ai.take() {
                 i.ai_exited = Some(cli);
                 i.cmd_started = None; // reported as "AI exited", not as a long command

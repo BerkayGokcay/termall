@@ -29,6 +29,21 @@ pub struct Leaf {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_cmd: Option<String>,
+    /// AI CLI in this pane (same shape as the Electron version): resumed after a restart while running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai: Option<Ai>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Ai {
+    pub cli: String,
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub running: bool,
+    /// ms since epoch when it started (session files older than this are not its own)
+    #[serde(default)]
+    pub since: f64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -112,6 +127,15 @@ impl Node {
         match self {
             Node::Leaf(l) => (l.pane == id).then_some(l),
             Node::Split { a, b, .. } => a.find(id).or_else(|| b.find(id)),
+        }
+    }
+    pub fn find_mut(&mut self, id: &str) -> Option<&mut Leaf> {
+        match self {
+            Node::Leaf(l) => (l.pane == id).then_some(l),
+            Node::Split { a, b, .. } => match a.find_mut(id) {
+                Some(l) => Some(l),
+                None => b.find_mut(id),
+            },
         }
     }
     pub fn first(&self) -> &Leaf {

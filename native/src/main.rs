@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"] // never a console window (also in debug builds: tests must not pop up anything)
 
+mod aisessions;
 mod app;
 mod control;
 mod explorer;

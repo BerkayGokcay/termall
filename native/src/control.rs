@@ -81,7 +81,7 @@ impl Control {
                             }
                             Err(e) => format!("error {e}"),
                         };
-                        if writeln!(out, "{}", reply.replace('\n', "\\n")).is_err() {
+                        if writeln!(out, "{}", reply.replace('\\', "\\\\").replace('\n', "\\n")).is_err() {
                             return;
                         }
                     }
