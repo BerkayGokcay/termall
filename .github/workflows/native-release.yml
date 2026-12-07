@@ -4,6 +4,9 @@ name: native-release
 on:
   push:
     tags: ['native-v*']
+    # packaging changes are built (not released) on the branch too
+    branches: [rust-native]
+    paths: ['native/packaging/**', '.github/workflows/native-release.yml']
   workflow_dispatch:
 
 jobs:
