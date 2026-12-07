@@ -1,8 +1,10 @@
 name: native
-# The Rust version (native/): unit tests + end-to-end test in a real window (Xvfb on Linux), release binaries as artifacts.
+# The Rust version (native/): unit tests, end-to-end test in a real window (Xvfb on Linux), installers as artifacts
+# (Windows NSIS, .deb, AppImage). A native-v* tag also publishes them as a prerelease (Electron uses v* + build.yml).
 on:
   push:
     paths: ['native/**', '.github/workflows/native.yml']
+    tags: ['native-v*']
   workflow_dispatch:
 
 jobs:
@@ -21,6 +23,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: native
+      - name: Version
+        shell: bash
+        run: |
+          v="${GITHUB_REF_NAME#native-v}"
+          [[ "$v" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || v="0.0.0-dev"
+          echo "VERSION=$v" >> "$GITHUB_ENV"
       - name: Linux libraries
         if: runner.os == 'Linux'
         run: |
@@ -37,11 +45,45 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: ./tests/run-e2e.ps1 -Exe "$PWD/target/release/termall.exe" -Out "$env:RUNNER_TEMP/termall-e2e"
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        working-directory: native/packaging
+        shell: bash
+        run: |
+          mkdir -p ../dist
+          command -v makensis || export PATH="/c/Program Files (x86)/NSIS:$PATH"
+          command -v makensis || { choco install nsis -y --no-progress && export PATH="/c/Program Files (x86)/NSIS:$PATH"; }
+          makensis -V2 -DVERSION=$VERSION -DEXE=../target/release/termall.exe "-DOUT=../dist/TermAll-Native-Setup-$VERSION.exe" termall.nsi
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: bash packaging/linux.sh "$VERSION" target/release/termall dist
       - uses: actions/upload-artifact@v4
         with:
           name: termall-native-${{ runner.os }}
-          path: |
-            native/target/release/termall
-            native/target/release/termall.exe
-            /tmp/termall-e2e/shot-*.png
+          if-no-files-found: error
+          path: native/dist/*
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ runner.os }}
+          path: /tmp/termall-e2e/shot-*.png
           if-no-files-found: ignore
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/native-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: termall-native-*
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          name: TermAll Native ${{ github.ref_name }}
+          prerelease: true
+          generate_release_notes: true
