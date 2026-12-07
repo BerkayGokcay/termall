@@ -33,7 +33,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libgl1 libegl1 libgl1-mesa-dri fonts-dejavu-core zsh fish
+          sudo apt-get install -y -qq xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libgl1 libegl1 libgl1-mesa-dri fonts-dejavu-core zsh fish desktop-file-utils
       - run: cargo test --release
       - run: cargo build --release
       - name: End-to-end (Linux, Xvfb)
