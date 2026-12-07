@@ -53,7 +53,7 @@ jobs:
           mkdir -p ../dist
           command -v makensis || export PATH="/c/Program Files (x86)/NSIS:$PATH"
           command -v makensis || { choco install nsis -y --no-progress && export PATH="/c/Program Files (x86)/NSIS:$PATH"; }
-          makensis -V2 -DVERSION=$VERSION -DEXE=../target/release/termall.exe "-DOUT=../dist/TermAll-Native-Setup-$VERSION.exe" termall.nsi
+          makensis -V2 -DVERSION=$VERSION "-DEXE=$(cygpath -w ../target/release/termall.exe)" "-DOUT=$(cygpath -w ../dist)/TermAll-Native-Setup-$VERSION.exe" termall.nsi
       - name: Linux packages
         if: runner.os == 'Linux'
         run: bash packaging/linux.sh "$VERSION" target/release/termall dist
